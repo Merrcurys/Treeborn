@@ -28,3 +28,7 @@ GEDCOM поддерживается частично. Читаются INDI, NAM
 
 Проверяйте сборки отдельно для каждой целевой ОС.
 
+## Лицензия
+
+GNU General Public License v3.0 — см. [LICENSE](LICENSE).
+
