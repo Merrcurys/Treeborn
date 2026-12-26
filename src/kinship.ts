@@ -1,0 +1,128 @@
+import type { Tree, Person } from "./tree";
+const plural = [
+  "",
+  "Двоюродн",
+  "Троюродн",
+  "Четвероюродн",
+  "Пятиюродн",
+  "Шестиюродн",
+  "Семиюродн",
+  "Восьмиюродн",
+];
+function label(p: Person, up: number, down: number) {
+  const f = p.sex === "F",
+    unknown = !["F", "M"].includes(p.sex);
+  const pair = (m: string, w: string, u: string) => (unknown ? u : f ? w : m);
+  const diff = up - down,
+    degree = Math.min(up, down) - (diff === 0 ? 1 : 0);
+  if (!up && !down) return "Я";
+  const base =
+    diff === 0
+      ? pair("Брат", "Сестра", "Брат / сестра")
+      : diff === 1
+        ? down
+          ? pair("Дядя", "Тётя", "Дядя / тётя")
+          : pair("Отец", "Мать", "Родитель")
+        : diff === -1
+          ? up
+            ? pair("Племянник", "Племянница", "Племянник / племянница")
+            : pair("Сын", "Дочь", "Ребёнок")
+          : diff > 0
+            ? pair("Дед", "Бабушка", "Предок")
+            : pair("Внук", "Внучка", "Потомок");
+  const n = Math.abs(diff) - 2;
+  const noun =
+    n > 0 && !unknown
+      ? (n > 2 ? "Пра(" + n + ")" : "Пра" + "пра".repeat(n - 1)) +
+        base.toLowerCase()
+      : base;
+  const order = Math.abs(diff) === 1 ? degree - 1 : degree;
+  if (order < 1) return noun;
+  if (!plural[order] || unknown) return noun + " (" + (order + 1) + "-юродн.)";
+  return plural[order] + (f ? "ая " : "ый ") + noun.toLowerCase();
+}
+export function kinship(t: Tree, root: string) {
+  const people = new Map(t.people.map((p) => [p.id, p]));
+  const edges = new Map(
+    t.people.map((p) => [
+      p.id,
+      {
+        parents: new Set<string>(),
+        children: new Set<string>(),
+        mates: new Set<string>(),
+      },
+    ]),
+  );
+  for (const f of t.families)
+    for (const p of f.parents) {
+      for (const c of f.children) {
+        edges.get(p)?.children.add(c);
+        edges.get(c)?.parents.add(p);
+      }
+      for (const other of f.parents)
+        if (other !== p) edges.get(p)?.mates.add(other);
+    }
+  const result = new Map<string, string>();
+  if (!people.has(root)) return result;
+  function blood(start: string, suffix: string) {
+    const seen = new Set<string>();
+    const queue = [{ id: start, up: 0, down: 0 }];
+    for (const { id, up, down } of queue) {
+      const key = (down ? "d" : "u") + id;
+      if (seen.has(key) || !people.has(id)) continue;
+      seen.add(key);
+      const person = people.get(id)!;
+      if (!result.has(id)) result.set(id, label(person, up, down) + suffix);
+      const e = edges.get(id)!;
+      if (!down)
+        for (const next of e.parents)
+          queue.push({ id: next, up: up + 1, down });
+      for (const next of e.children)
+        queue.push({ id: next, up, down: down + 1 });
+    }
+  }
+  blood(root, "");
+  const spouse = (p: Person) =>
+    p.sex === "F" ? "Жена" : p.sex === "M" ? "Муж" : "Супруг(а)";
+
+  const cases: Record<string, string> = {
+    брат: "брата",
+    сестра: "сестры",
+    сын: "сына",
+    дочь: "дочери",
+    отец: "отца",
+    мать: "матери",
+    дед: "деда",
+    бабушка: "бабушки",
+    дядя: "дяди",
+    тётя: "тёти",
+    внук: "внука",
+    внучка: "внучки",
+    племянник: "племянника",
+    племянница: "племянницы",
+    ребёнок: "ребёнка",
+    родитель: "родителя",
+  };
+  for (const [id, title] of [...result]) {
+    const noun = title.toLowerCase().split(" ").at(-1)!;
+    const base = Object.keys(cases).find((k) => noun.endsWith(k));
+    for (const next of edges.get(id)!.mates) {
+      if (result.has(next)) continue;
+      const mate = spouse(people.get(next)!);
+      if (id === root) result.set(next, mate);
+      else if (base && !title.includes("/"))
+        result.set(
+          next,
+          mate +
+            " " +
+            title
+              .toLowerCase()
+              .replace("юродная ", "юродной ")
+              .replace("юродный ", "юродного ")
+              .slice(0, -base.length) +
+            cases[base],
+        );
+    }
+  }
+  return result;
+}

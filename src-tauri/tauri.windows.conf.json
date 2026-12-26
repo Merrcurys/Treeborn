@@ -1,0 +1,15 @@
+{
+  "app": {
+    "windows": [
+      {
+        "dragDropEnabled": false,
+        "title": "Treeborn",
+        "width": 1440,
+        "height": 900,
+        "decorations": false,
+        "minWidth": 640,
+        "minHeight": 500
+      }
+    ]
+  }
+}
