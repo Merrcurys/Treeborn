@@ -1,18 +1,24 @@
 <script lang="ts">
+  import FamilyMap from "./FamilyMap.svelte";
   import { full, type Person, type Tree } from "./tree";
   import { connections, eventDate } from "./events";
-  import { Cake, Flower2, MapPin, CalendarDays } from "@lucide/svelte";
+  import { Cake, Flower2, CalendarDays } from "@lucide/svelte";
   let {
     tree,
     root,
     mode,
+    persist,
     open,
-  }: { tree: Tree; root: string; mode: string; open: (p: Person) => void } =
-    $props();
+  }: {
+    persist: () => void;
+    tree: Tree;
+    root: string;
+    mode: string;
+    open: (p: Person) => void;
+  } = $props();
   let blood = $state(false),
     month = $state(0),
-    kind = $state(""),
-    query = $state("");
+    kind = $state("");
   const months = [
     "Весь год",
     "Январь",
@@ -43,18 +49,6 @@
         }),
       )
       .sort((a, b) => a.key - b.key || a.year - b.year),
-  );
-  let places = $derived(
-    tree.people
-      .filter(
-        (p) =>
-          p.place &&
-          [p.place, full(p)]
-            .join(" ")
-            .toLowerCase()
-            .includes(query.toLowerCase()),
-      )
-      .sort((a, b) => a.place.localeCompare(b.place, "ru")),
   );
 </script>
 
@@ -100,24 +94,7 @@
       {:else}<p>Нет точных дат для выбранного периода.</p>{/each}
     </div>
   {:else}
-    <h2><MapPin /> Карта семьи</h2>
-    <div class="mapgrid">
-      <div class="surface">
-        <img src="/atlas.svg" alt="Карта мира" /><small>
-          Natural Earth · Карта работает без интернета
-        </small>
-        <p>Здесь появятся отметки мест рождения, учёбы и захоронений.</p>
-      </div>
-      <div class="surface">
-        <h3>Места рождения · {places.length}</h3>
-        <input
-          placeholder="Найти место или человека"
-          bind:value={query}
-        />{#each places as p}<button class="place" onclick={() => open(p)}>
-            {p.place}<small>{full(p)}</small>
-          </button>{:else}<p>Мест не найдено</p>{/each}
-      </div>
-    </div>
+    <FamilyMap {tree} {open} {persist} />
   {/if}
 </main>
 
@@ -129,8 +106,7 @@
   .filters select {
     width: auto;
   }
-  .event,
-  .place {
+  .event {
     width: 100%;
     border-top: 1px solid var(--stroke);
     border-radius: 0;
@@ -142,28 +118,7 @@
   .event span {
     flex: 1;
   }
-  .place {
-    display: grid;
-    gap: 5px;
-  }
-  .mapgrid {
-    display: grid;
-    grid-template-columns: 2fr 1fr;
-    gap: 18px;
-    margin-top: 24px;
-    align-items: start;
-  }
-  .mapgrid img {
-    width: 100%;
-  }
-  .mapgrid .surface {
-    max-height: calc(100dvh - 220px);
-    overflow: auto;
-  }
   @media (max-width: 750px) {
-    .mapgrid {
-      grid-template-columns: 1fr;
-    }
     .event {
       gap: 6px;
       padding: 10px 0;

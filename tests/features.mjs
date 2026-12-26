@@ -53,7 +53,7 @@ try {
   console.log("blood events", await p.locator(".event").count());
   await click("Карта");
   await p.waitForFunction(
-    () => document.querySelector(".mapgrid img")?.naturalWidth,
+    () => document.querySelector(".mapgrid .leaflet-container"),
   );
   console.log("places", await p.locator(".place").count());
   await click("Статистика");

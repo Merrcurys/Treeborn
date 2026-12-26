@@ -1,17 +1,43 @@
+export const labels = {
+  BIRT: "Рождение",
+  DEAT: "Смерть",
+  BURI: "Захоронение",
+  RESI: "Проживание",
+  EDUC: "Учёба",
+  OCCU: "Работа",
+  EVEN: "Событие",
+  MARR: "Брак",
+  CHR: "Крещение",
+  CREM: "Кремация",
+};
+export type Kind = keyof typeof labels;
+export type Point = [number, number];
+export type Site = {
+  kind: Kind;
+  place: string;
+  date: string;
+  value?: string;
+  type?: string;
+  point?: Point;
+};
 export type Person = {
   id: string;
   name: string;
   last: string;
-  job?:string;
+  job?: string;
   maiden?: string;
   sex: string;
   born: string;
   died: string;
   place: string;
+  birthPoint?: Point;
+  deathPlace?: string;
+  deathPoint?: Point;
+  sites?: Site[];
   note: string;
   files: File[];
 };
-export type Family = { parents: string[]; children: string[] };
+export type Family = { parents: string[]; children: string[]; sites?: Site[] };
 export type Tree = {
   root?: string;
   title: string;

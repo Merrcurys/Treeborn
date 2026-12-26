@@ -317,6 +317,7 @@
       problem = "Введите имя или фамилию";
       return;
     }
+    if (editing && current?.place !== draft.place) delete draft.birthPoint;
     if (editing)
       tree.people = tree.people.map((p) => (p.id === draft.id ? draft : p));
     else {
@@ -358,6 +359,7 @@
     tree.people = tree.people.filter((p) => p.id !== selected);
     tree.families = tree.families
       .map((f) => ({
+        ...f,
         parents: f.parents.filter((id) => id !== selected),
         children: f.children.filter((id) => id !== selected),
       }))
@@ -492,6 +494,7 @@
     {tree}
     root={root?.id || ""}
     mode={page}
+    {persist}
     {open}
   />{:else}
   <section class={{ dots: view.dots, horizontal: view.horizontal }}>

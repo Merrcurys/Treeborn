@@ -1,4 +1,12 @@
-import { blank, type Tree, type Family, type Person } from "./tree";
+import {
+  labels,
+  type Kind,
+  type Site,
+  blank,
+  type Tree,
+  type Family,
+  type Person,
+} from "./tree";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import { isTauri } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -27,6 +35,20 @@ export function ged(t: Tree) {
     "0 @S1@ SUBM",
     "1 NAME Treeborn",
   ];
+  function emit(e: Site) {
+    lines.push("1 " + e.kind + (e.value ? " " + e.value : ""));
+    if (e.type) lines.push("2 TYPE " + e.type);
+    if (e.date) lines.push("2 DATE " + e.date);
+    if (e.place) lines.push("2 PLAC " + e.place);
+    if (e.place && e.point) {
+      const [lat, lng] = e.point;
+      lines.push(
+        "3 MAP",
+        "4 LATI " + (lat < 0 ? "S" : "N") + Math.abs(lat),
+        "4 LONG " + (lng < 0 ? "W" : "E") + Math.abs(lng),
+      );
+    }
+  }
   const id = new Map(t.people.map((p, i) => [p.id, "@I" + (i + 1) + "@"]));
   for (const p of t.people) {
     lines.push(
@@ -35,16 +57,19 @@ export function ged(t: Tree) {
       ...(p.maiden ? ["2 SURN " + p.maiden, "2 _MARNM " + p.last] : []),
       "1 SEX " + p.sex,
     );
-    if (p.born || p.place) {
-      lines.push("1 BIRT");
-      if (p.born) lines.push("2 DATE " + p.born);
-      if (p.place) lines.push("2 PLAC " + p.place);
-    }
-    if (p.died)
-      lines.push(
-        ...(p.died === "Y" ? ["1 DEAT Y"] : ["1 DEAT", "2 DATE " + p.died]),
-      );
-    if (p.job) lines.push("1 OCCU " + p.job);
+    if (p.born || p.place)
+      emit({ kind: "BIRT", place: p.place, date: p.born, point: p.birthPoint });
+    if (p.died || p.deathPlace)
+      emit({
+        kind: "DEAT",
+        place: p.deathPlace || "",
+        date: p.died === "Y" ? "" : p.died,
+        value: p.died === "Y" ? "Y" : "",
+        point: p.deathPoint,
+      });
+    if (p.job && !p.sites?.some((e) => e.kind === "OCCU" && e.value === p.job))
+      lines.push("1 OCCU " + p.job);
+    p.sites?.forEach(emit);
     if (p.note) lines.push("1 NOTE " + p.note.replace(/\r?\n/g, "\r\n2 CONT "));
     t.families.forEach((f, i) => {
       if (f.parents.includes(p.id)) lines.push("1 FAMS @F" + i + "@");
@@ -61,6 +86,7 @@ export function ged(t: Tree) {
         "1 " + (Boolean(j) !== swap ? "WIFE" : "HUSB") + " " + id.get(p),
       ),
     );
+    f.sites?.forEach(emit);
     for (const c of f.children) lines.push("1 CHIL " + id.get(c));
   });
   return [...lines, "0 TRLR", ""].join("\r\n");
@@ -69,6 +95,28 @@ export function parseGed(data: string, title: string): Tree {
   let p: Person | undefined,
     f: Family | undefined,
     tag = "";
+  let site: Site | undefined,
+    lat: number | undefined,
+    lng: number | undefined,
+    inPlace = false,
+    inMap = false;
+  function finish() {
+    if (!site?.place) return;
+    if (
+      lat !== undefined &&
+      lng !== undefined &&
+      Math.abs(lat) <= 90 &&
+      Math.abs(lng) <= 180
+    )
+      site.point = [lat, lng];
+    if (p && site.kind === "BIRT") {
+      p.place = site.place;
+      p.birthPoint = site.point;
+    } else if (p && site.kind === "DEAT") {
+      p.deathPlace = site.place;
+      p.deathPoint = site.point;
+    } else if (p || f) ((p || f)!.sites ??= []).push(site);
+  }
   const people: Person[] = [],
     families: Family[] = [];
   for (const line of data.replace(/^\uFEFF/, "").split(/\r\n?|\n/)) {
@@ -77,6 +125,30 @@ export function parseGed(data: string, title: string): Tree {
       .match(/^(\d+)\s+(?:(@[^@]+@)\s+)?(\w+)(?:\s+(.*))?$/);
     if (!match) continue;
     const [, l, id, k, v = ""] = match;
+    if (+l <= 1) {
+      finish();
+      site = undefined;
+      lat = lng = undefined;
+      inPlace = inMap = false;
+      if (l === "1" && ((p && Object.hasOwn(labels, k)) || (f && k === "MARR")))
+        site = { kind: k as Kind, place: "", date: "", value: v };
+    }
+    if (site) {
+      if (l === "2") {
+        inPlace = k === "PLAC";
+        inMap = false;
+        if (inPlace) site.place = v;
+        if (k === "DATE") site.date = v;
+        if (k === "TYPE") site.type = v;
+      }
+      if (l === "3") inMap = inPlace && k === "MAP";
+      if (inMap && l === "4") {
+        if (k === "LATI" && /^[NS]\d+(?:\.\d+)?$/i.test(v))
+          lat = Number(v.slice(1)) * (/^S/i.test(v) ? -1 : 1);
+        if (k === "LONG" && /^[EW]\d+(?:\.\d+)?$/i.test(v))
+          lng = Number(v.slice(1)) * (/^W/i.test(v) ? -1 : 1);
+      }
+    }
     if (l === "0") {
       p = undefined;
       f = undefined;
@@ -120,6 +192,7 @@ export function parseGed(data: string, title: string): Tree {
         p.note += (k === "CONT" ? "\n" : "") + v;
     }
   }
+  finish();
   const ids = new Set(people.map((p) => p.id));
   if (!ids.size || ids.size !== people.length)
     throw Error("Проверьте записи INDI в файле GEDCOM");
