@@ -8,27 +8,42 @@ export const labels = {
   EVEN: "Событие",
   MARR: "Брак",
   CHR: "Крещение",
+  BAPM: "Крещение (баптизм)",
+  DIV: "Развод",
   CREM: "Кремация",
 };
 export type Kind = keyof typeof labels;
 export type Point = [number, number];
 export type Site = {
+  index?: number;
   kind: Kind;
   place: string;
   date: string;
+  dateText?: string;
   value?: string;
   type?: string;
   point?: Point;
 };
+export type RecordNode = {
+  tag: string;
+  value: string;
+  children: RecordNode[];
+  dateText?: string;
+  id?: string;
+};
 export type Person = {
+  record?: RecordNode;
   id: string;
   name: string;
+  patronymic?: string;
   last: string;
   job?: string;
   maiden?: string;
   sex: string;
   born: string;
   died: string;
+  birthText?: string;
+  deathText?: string;
   place: string;
   birthPoint?: Point;
   deathPlace?: string;
@@ -37,9 +52,17 @@ export type Person = {
   note: string;
   files: File[];
 };
-export type Family = { parents: string[]; children: string[]; sites?: Site[] };
+export type Family = {
+  record?: RecordNode;
+  parents: string[];
+  children: string[];
+  sites?: Site[];
+};
 export type Tree = {
   root?: string;
+  header?: RecordNode;
+  records?: RecordNode[];
+  linkedFiles?: Record<string, File>;
   title: string;
   people: Person[];
   families: Family[];
@@ -59,15 +82,34 @@ export function blank(): Person {
 }
 export const photo = (f: File) =>
   /^image\/(jpeg|png|webp|gif|bmp|avif)$/.test(f.type);
-export const full = (p: Person) => [p.name, p.last].filter(Boolean).join(" ");
-export const year = (d: string) => d.match(/\d{4}/)?.[0] || d;
-export function years(p: Person) {
-  return p.died
-    ? (year(p.born) || "?") + " – " + (p.died === "Y" ? "?" : year(p.died))
-    : p.born
-      ? "р. " + year(p.born)
-      : "Даты неизвестны";
+// В старых деревьях имя и отчество объединены. Двойные имена без
+// характерного окончания отчества сохраняем в одном поле.
+export function splitGiven(raw: string, explicit?: string) {
+  const text = raw.trim();
+  if (explicit) {
+    const suffix = " " + explicit;
+    return {
+      name:
+        text === explicit
+          ? ""
+          : text.endsWith(suffix)
+            ? text.slice(0, -suffix.length)
+            : text,
+      patronymic: explicit,
+    };
+  }
+  const m = text.match(
+    /^(.+?)\s+([а-яё-]+(?:ич|вна|ична|инична)|[а-яё-]+\s+(?:оглы|кызы))$/iu,
+  );
+  return m ? { name: m[1], patronymic: m[2] } : { name: text, patronymic: "" };
 }
+export const givenName = (p: Pick<Person, "name" | "patronymic">) =>
+  [p.name, p.patronymic].filter(Boolean).join(" ");
+export const full = (p: Person) =>
+  [givenName(p), p.last].filter(Boolean).join(" ");
+export const sexText = (sex: string) =>
+  sex === "M" ? "Мужской" : sex === "F" ? "Женский" : "Неизвестно";
+export const year = (d: string) => d.match(/\d{4}/)?.[0] || d;
 export async function demo(): Promise<Tree> {
   const img = new Image();
   img.src = "/family.png";

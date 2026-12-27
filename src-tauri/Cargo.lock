@@ -788,18 +788,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "treeborn"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-fs",
-]
-
-[[package]]
 name = "futures-channel"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3310,6 +3298,19 @@ dependencies = [
  "serde",
  "thiserror 2.0.24",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "treeborn"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "webview2-com",
 ]
 
 [[package]]

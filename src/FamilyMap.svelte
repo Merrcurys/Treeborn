@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { localDate, dateInput } from "./dates";
   import { onMount, untrack } from "svelte";
   import L from "leaflet";
   import "leaflet/dist/leaflet.css";
@@ -38,7 +39,7 @@
     rows.filter(
       (r) =>
         (!filter || r.site.kind === filter) &&
-        [r.name, r.site.place, r.site.date]
+        [r.name, r.site.place, localDate(r.site.date, r.site.dateText)]
           .join(" ")
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
@@ -241,6 +242,7 @@
     active = row;
     personId = row?.person.id ?? people[0].id;
     draft = row ? { ...row.site } : { kind: "RESI", date: "", place: "" };
+    draft.date = localDate(draft.date, draft.dateText);
     focus(row?.point);
   }
   function defaults() {
@@ -255,6 +257,12 @@
       draft = {
         kind,
         place: "",
+        dateText:
+          kind === "BIRT"
+            ? person.birthText
+            : kind === "DEAT"
+              ? person.deathText
+              : undefined,
         date:
           kind === "BIRT"
             ? person.born
@@ -262,6 +270,7 @@
               ? person.died
               : "",
       };
+    draft.date = localDate(draft.date, draft.dateText);
   }
   function removePlace() {
     if (
@@ -292,7 +301,19 @@
   function save() {
     if (!person || !draft?.place.trim()) return;
     const point = draft.point ?? approximate(draft.place);
-    saveSite(person, { ...draft, place: draft.place.trim() }, active?.original);
+    const originalDate =
+      active?.site.date ??
+      (draft.kind === "BIRT"
+        ? person.born
+        : draft.kind === "DEAT" && person.died !== "Y"
+          ? person.died
+          : "");
+    const date = dateInput(draft.date, originalDate, draft.dateText);
+    saveSite(
+      person,
+      { ...draft, ...date, place: draft.place.trim() },
+      active?.original,
+    );
     persist();
     draft = undefined;
     active = undefined;
@@ -351,7 +372,7 @@
           >
             {#each people as p}<option value={p.id}>
                 {full(p)}
-                {p.born}
+                {localDate(p.born, p.birthText)}
               </option>{/each}
           </select>
         </label>
@@ -360,7 +381,9 @@
             bind:value={draft.kind}
             onchange={() => queueMicrotask(defaults)}
           >
-            {#each kinds.filter((k) => k !== "MARR") as k}<option value={k}>
+            {#each kinds.filter((k) => !["MARR", "DIV"].includes(k)) as k}<option
+                value={k}
+              >
                 {labels[k]}
               </option>{/each}
           </select>
@@ -376,7 +399,7 @@
         />
       </label>
       <label>
-        Дата<input placeholder="1900 или 5 MAR 1900" bind:value={draft.date} />
+        Дата<input placeholder="1900 или 05.03.1900" bind:value={draft.date} />
       </label>
       <button
         class="border"
@@ -438,7 +461,7 @@
               >
                 <small>
                   {labels[r.site.kind]}
-                  {r.site.date} · {r.site.point
+                  {localDate(r.site.date, r.site.dateText)} · {r.site.point
                     ? "Точка"
                     : r.point
                       ? "≈ Центр города"

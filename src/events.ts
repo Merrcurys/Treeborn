@@ -25,16 +25,46 @@ export function connections(tree: Tree, root: string) {
   descendants.delete(root);
   return { ancestors, descendants, blood, up };
 }
+export const monthCodes =
+  "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ");
+// Именительный, родительный и творительный падежи, затем сокращения.
+export const monthWords = [
+  "январь января январём янв",
+  "февраль февраля февралём фев",
+  "март марта мартом мар",
+  "апрель апреля апрелем апр",
+  "май мая маем",
+  "июнь июня июнем июн",
+  "июль июля июлем июл",
+  "август августа августом авг",
+  "сентябрь сентября сентябрём сен сент",
+  "октябрь октября октябрём окт",
+  "ноябрь ноября ноябрём ноя",
+  "декабрь декабря декабрём дек",
+].map((row) => row.split(" "));
+const monthsByWord = new Map(
+  monthWords.flatMap((forms, i) =>
+    forms.map((form) => [form.replaceAll("ё", "е"), monthCodes[i]] as const),
+  ),
+);
+export function normalizedDate(raw: string) {
+  return raw
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[а-яё]+\.?/gi, (word) => {
+      const key = word.replace(".", "").toLowerCase().replaceAll("ё", "е");
+      return monthsByWord.get(key) || word;
+    })
+    .toUpperCase();
+}
 export function eventDate(raw: string) {
-  const s = raw.trim().toUpperCase();
+  const s = normalizedDate(raw);
   const ged = s.match(/^(\d{1,2}) ([A-Z]{3})(?: (\d{4}))?$/);
   const iso = s.match(/^(\d{4})-(\d\d)-(\d\d)$/);
   const ru = s.match(/^(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}))?$/);
   const day = Number(iso?.[3] ?? ged?.[1] ?? ru?.[1]);
   const month = ged
-    ? "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC"
-        .split(" ")
-        .indexOf(ged[2]) + 1
+    ? monthCodes.indexOf(ged[2]) + 1
     : Number(iso?.[2] ?? ru?.[2]);
   const year = Number(iso?.[1] ?? ged?.[3] ?? ru?.[3] ?? 0);
   if (!(

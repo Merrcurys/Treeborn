@@ -1,12 +1,15 @@
 import { chromium } from "playwright-core";
 import { preview } from "vite";
 import assert from "node:assert/strict";
-const server = await preview({ preview: { host: "127.0.0.1", port: 4173 } });
+const server = await preview({
+  preview: { host: "127.0.0.1", port: 4173, strictPort: true },
+});
 const b = await chromium.launch({ channel: "msedge" });
 try {
   const p = await b.newPage({ viewport: { width: 1440, height: 920 } });
   p.setDefaultTimeout(5000);
-  p.on("pageerror", console.error);
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
   await p.goto("http://127.0.0.1:4173");
   await p.locator(".person").first().waitFor();
   const click = (name) => p.getByText(name, { exact: true }).first().click();
@@ -24,11 +27,32 @@ try {
   await p.reload();
   await p.locator(".dark .person").first().waitFor();
   await p.getByTitle("Светлая тема").click();
-  if (process.argv[2]) {
-    await p.locator("input[hidden]").setInputFiles(process.argv[2]);
-    await click("Заменить дерево");
-    await p.locator(".person").nth(115).waitFor();
-  }
+  const example = {
+    name: "calendar.ged",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from(`0 HEAD
+1 GEDC
+2 VERS 7.0
+0 @I1@ INDI
+1 NAME Иван /Лесной/
+1 BIRT
+2 DATE 12 MAY 1980
+2 PLAC Москва
+1 FAMS @F1@
+0 @I2@ INDI
+1 NAME Вера /Лесная/
+1 BIRT
+2 DATE 20 JUN 1982
+1 FAMS @F1@
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+0 TRLR`),
+  };
+  await p.locator("input[hidden]").setInputFiles(process.argv[2] || example);
+  await click("Заменить дерево");
+  await p.locator(".overlay").waitFor({ state: "hidden" });
+  await p.locator(".person").first().waitFor();
   await p.evaluate(() => {
     window.draws = 0;
     const c = document.querySelector("canvas").getContext("2d");
@@ -48,32 +72,37 @@ try {
     .locator(".world")
     .evaluate((el) => el.style.transform);
   await click("Календарь");
-  console.log("all events", await p.locator(".event").count());
+  await click("Список");
+  const allEvents = await p.locator(".event").count();
+  if (!process.argv[2]) assert.equal(allEvents, 2);
   await click("Кровные родственники");
-  console.log("blood events", await p.locator(".event").count());
+  const bloodEvents = await p.locator(".event").count();
+  assert.ok(bloodEvents <= allEvents);
+  if (!process.argv[2]) assert.equal(bloodEvents, 1);
   await click("Карта");
-  await p.waitForFunction(
-    () => document.querySelector(".mapgrid .leaflet-container"),
+  await p.waitForFunction(() =>
+    document.querySelector(".mapgrid .leaflet-container"),
   );
-  console.log("places", await p.locator(".place").count());
+  if (!process.argv[2]) await p.locator(".place").first().waitFor();
   await click("Статистика");
-  const stats = p;
   assert.equal(p.context().pages().length, 1);
-  await stats.locator(".four strong").first().waitFor();
-  console.log("stats", await stats.locator(".four strong").first().innerText());
+  const people = p.locator(".four strong").first();
+  const total = Number(await people.innerText());
+  assert.ok(total > 0);
   for (const t of ["Предки", "Население", "Имена", "Места", "Занятия", "Обзор"])
-    await stats.locator(".tabs").getByText(t, { exact: true }).click();
-  await stats.getByText("Кровные родственники", { exact: true }).click();
-  console.log(
-    "blood count",
-    await stats.locator(".four strong").first().innerText(),
-  );
+    await p.locator(".tabs").getByText(t, { exact: true }).click();
+  await p.getByText("Кровные родственники", { exact: true }).click();
+  const blood = Number(await people.innerText());
+  assert.ok(blood > 0 && blood <= total);
+  if (!process.argv[2]) assert.ok(blood < total);
   await p.getByTitle("Дерево", { exact: true }).click();
   await p.locator(".person").first().waitFor();
   assert.equal(
     await p.locator(".world").evaluate((el) => el.style.transform),
     transform,
   );
+  assert.deepEqual(errors, []);
+  console.log("Темы, календарь, карта и статистика проверены");
 } finally {
   await b.close();
   await server.close();

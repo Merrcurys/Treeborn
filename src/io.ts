@@ -1,12 +1,13 @@
 import {
-  labels,
-  type Kind,
-  type Site,
   blank,
   type Tree,
-  type Family,
-  type Person,
+  type RecordNode as N,
+  type Site,
+  labels,
 } from "./tree";
+import { ged, parseGed, records, walk, summary, pointer } from "./gedcom";
+export { ged, parseGed };
+import type { Storage } from "./database";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import { isTauri } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -23,250 +24,272 @@ export async function download(file: File) {
     setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   }
 }
-export function ged(t: Tree) {
-  const lines = [
-    "0 HEAD",
-    "1 SOUR Treeborn",
-    "1 SUBM @S1@",
-    "1 GEDC",
-    "2 VERS 5.5.1",
-    "2 FORM LINEAGE-LINKED",
-    "1 CHAR UTF-8",
-    "0 @S1@ SUBM",
-    "1 NAME Treeborn",
-  ];
-  function emit(e: Site) {
-    lines.push("1 " + e.kind + (e.value ? " " + e.value : ""));
-    if (e.type) lines.push("2 TYPE " + e.type);
-    if (e.date) lines.push("2 DATE " + e.date);
-    if (e.place) lines.push("2 PLAC " + e.place);
-    if (e.place && e.point) {
-      const [lat, lng] = e.point;
-      lines.push(
-        "3 MAP",
-        "4 LATI " + (lat < 0 ? "S" : "N") + Math.abs(lat),
-        "4 LONG " + (lng < 0 ? "W" : "E") + Math.abs(lng),
-      );
-    }
+
+const limit = 512 * 1024 * 1024;
+type Ref = { path: string; name: string; type: string; modified: number };
+async function pack(t: Tree) {
+  const entries: Storage = {};
+  async function store(f: File, folder: string, i: number) {
+    const path =
+      "media/" + folder + "/" + i + "-" + f.name.replace(/[\\/:]/g, "_");
+    entries[path] = new Uint8Array(await f.arrayBuffer());
+    return { path, name: f.name, type: f.type, modified: f.lastModified };
   }
-  const id = new Map(t.people.map((p, i) => [p.id, "@I" + (i + 1) + "@"]));
-  for (const p of t.people) {
-    lines.push(
-      "0 " + id.get(p.id) + " INDI",
-      "1 NAME " + p.name + " /" + p.last + "/",
-      ...(p.maiden ? ["2 SURN " + p.maiden, "2 _MARNM " + p.last] : []),
-      "1 SEX " + p.sex,
-    );
-    if (p.born || p.place)
-      emit({ kind: "BIRT", place: p.place, date: p.born, point: p.birthPoint });
-    if (p.died || p.deathPlace)
-      emit({
-        kind: "DEAT",
-        place: p.deathPlace || "",
-        date: p.died === "Y" ? "" : p.died,
-        value: p.died === "Y" ? "Y" : "",
-        point: p.deathPoint,
-      });
-    if (p.job && !p.sites?.some((e) => e.kind === "OCCU" && e.value === p.job))
-      lines.push("1 OCCU " + p.job);
-    p.sites?.forEach(emit);
-    if (p.note) lines.push("1 NOTE " + p.note.replace(/\r?\n/g, "\r\n2 CONT "));
-    t.families.forEach((f, i) => {
-      if (f.parents.includes(p.id)) lines.push("1 FAMS @F" + i + "@");
-      if (f.children.includes(p.id)) lines.push("1 FAMC @F" + i + "@");
-    });
-  }
-  t.families.forEach((f, i) => {
-    lines.push("0 @F" + i + "@ FAM");
-    const first = t.people.find((p) => p.id === f.parents[0]),
-      second = t.people.find((p) => p.id === f.parents[1]);
-    const swap = first?.sex === "F" || second?.sex === "M";
-    f.parents.forEach((p, j) =>
-      lines.push(
-        "1 " + (Boolean(j) !== swap ? "WIFE" : "HUSB") + " " + id.get(p),
-      ),
-    );
-    f.sites?.forEach(emit);
-    for (const c of f.children) lines.push("1 CHIL " + id.get(c));
-  });
-  return [...lines, "0 TRLR", ""].join("\r\n");
-}
-export function parseGed(data: string, title: string): Tree {
-  let p: Person | undefined,
-    f: Family | undefined,
-    tag = "";
-  let site: Site | undefined,
-    lat: number | undefined,
-    lng: number | undefined,
-    inPlace = false,
-    inMap = false;
-  function finish() {
-    if (!site?.place) return;
-    if (
-      lat !== undefined &&
-      lng !== undefined &&
-      Math.abs(lat) <= 90 &&
-      Math.abs(lng) <= 180
-    )
-      site.point = [lat, lng];
-    if (p && site.kind === "BIRT") {
-      p.place = site.place;
-      p.birthPoint = site.point;
-    } else if (p && site.kind === "DEAT") {
-      p.deathPlace = site.place;
-      p.deathPoint = site.point;
-    } else if (p || f) ((p || f)!.sites ??= []).push(site);
-  }
-  const people: Person[] = [],
-    families: Family[] = [];
-  for (const line of data.replace(/^\uFEFF/, "").split(/\r\n?|\n/)) {
-    const match = line
-      .trim()
-      .match(/^(\d+)\s+(?:(@[^@]+@)\s+)?(\w+)(?:\s+(.*))?$/);
-    if (!match) continue;
-    const [, l, id, k, v = ""] = match;
-    if (+l <= 1) {
-      finish();
-      site = undefined;
-      lat = lng = undefined;
-      inPlace = inMap = false;
-      if (l === "1" && ((p && Object.hasOwn(labels, k)) || (f && k === "MARR")))
-        site = { kind: k as Kind, place: "", date: "", value: v };
-    }
-    if (site) {
-      if (l === "2") {
-        inPlace = k === "PLAC";
-        inMap = false;
-        if (inPlace) site.place = v;
-        if (k === "DATE") site.date = v;
-        if (k === "TYPE") site.type = v;
-      }
-      if (l === "3") inMap = inPlace && k === "MAP";
-      if (inMap && l === "4") {
-        if (k === "LATI" && /^[NS]\d+(?:\.\d+)?$/i.test(v))
-          lat = Number(v.slice(1)) * (/^S/i.test(v) ? -1 : 1);
-        if (k === "LONG" && /^[EW]\d+(?:\.\d+)?$/i.test(v))
-          lng = Number(v.slice(1)) * (/^W/i.test(v) ? -1 : 1);
-      }
-    }
-    if (l === "0") {
-      p = undefined;
-      f = undefined;
-      tag = "";
-      if (k === "INDI" && id) {
-        p = { ...blank(), id };
-        people.push(p);
-      }
-      if (k === "FAM") {
-        f = { parents: [], children: [] };
-        families.push(f);
-      }
-    } else if (l === "1") {
-      tag = k;
-      if (f && ["HUSB", "WIFE"].includes(k)) f.parents.push(v);
-      if (f && k === "CHIL") f.children.push(v);
-      if (!p) continue;
-      if (k === "NAME") {
-        const [a, b] = v.split("/");
-        p.name = a.trim();
-        p.last = b?.trim() || "";
-      }
-      if (k === "OCCU") p.job = v;
-      if (k === "SEX") p.sex = v;
-      if (k === "DEAT" && v !== "N") p.died = "Y";
-      if (k === "NOTE") p.note = v;
-    } else if (p && l === "2") {
-      if (tag === "NAME" && k === "GIVN") p.name = v;
-      if (tag === "NAME" && k === "SURN") {
-        if (p.last && p.last !== v) p.maiden = v;
-        else p.last = v;
-      }
-      if (tag === "NAME" && k === "_MARNM" && v) {
-        if (p.last !== v && p.last) p.maiden = p.last;
-        p.last = v;
-      }
-      if (tag === "BIRT" && k === "DATE") p.born = v;
-      if (tag === "BIRT" && k === "PLAC") p.place = v;
-      if (tag === "DEAT" && k === "DATE") p.died = v;
-      if (tag === "NOTE" && ["CONT", "CONC"].includes(k))
-        p.note += (k === "CONT" ? "\n" : "") + v;
-    }
-  }
-  finish();
-  const ids = new Set(people.map((p) => p.id));
-  if (!ids.size || ids.size !== people.length)
-    throw Error("Проверьте записи INDI в файле GEDCOM");
-  for (const fam of families) {
-    fam.parents = fam.parents.filter((i) => ids.has(i)).slice(0, 2);
-    fam.children = fam.children.filter((i) => ids.has(i));
-  }
-  return { people, families: families.filter((f) => f.parents.length), title };
-}
-export async function archive(t: Tree) {
-  const entries: Record<string, Uint8Array> = { "tree.ged": strToU8(ged(t)) };
   const people = await Promise.all(
     t.people.map(async (p, i) => ({
       ...p,
-      files: await Promise.all(
-        p.files.map(async (f, j) => {
-          const path =
-            "media/" + i + "/" + j + "-" + f.name.replace(/[\\/:]/g, "_");
-          entries[path] = new Uint8Array(await f.arrayBuffer());
-          return { path, name: f.name, type: f.type };
-        }),
-      ),
+      files: await Promise.all(p.files.map((f, j) => store(f, String(i), j))),
     })),
   );
-  entries["tree.json"] = strToU8(JSON.stringify({ ...t, people }));
-  return zipSync(entries, { level: 1 });
+  const linkedFiles = Object.fromEntries(
+    await Promise.all(
+      Object.entries(t.linkedFiles ?? {}).map(async ([key, f], i) => [
+        key,
+        await store(f, "linked", i),
+      ]),
+    ),
+  );
+  entries["tree.json"] = strToU8(
+    JSON.stringify({ ...t, people, linkedFiles, inventory: summary(t) }),
+  );
+  return entries;
 }
-export async function read(file: File): Promise<Tree> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  if (!/\.zip$/i.test(file.name)) {
-    let data = strFromU8(bytes);
-    if (data.includes("�"))
-      data = new TextDecoder("windows-1251").decode(bytes);
-    return parseGed(data, file.name.replace(/\.[^.]+$/, ""));
-  }
-  let total = 0;
-  const entries = unzipSync(bytes, {
-    filter: (e) => {
-      total += e.originalSize;
-      if (total > 512 * 1024 * 1024) throw Error("Архив превышает 512 МБ");
-      return true;
-    },
-  });
-  if (!entries["tree.json"]) throw Error("Выберите ZIP, созданный в Treeborn");
-  const t = JSON.parse(strFromU8(entries["tree.json"]));
+function validateSites(sites?: Site[]) {
+  if (
+    sites &&
+    (!Array.isArray(sites) ||
+      sites.some(
+        (s) =>
+          !Object.hasOwn(labels, s.kind) ||
+          typeof s.place !== "string" ||
+          typeof s.date !== "string" ||
+          (s.dateText !== undefined && typeof s.dateText !== "string"),
+      ))
+  )
+    throw Error("Некорректное событие");
+}
+function unpack(entries: Storage): Tree {
+  if (!entries["tree.json"]) throw Error("Нет tree.json в архиве Treeborn");
+  const raw = JSON.parse(strFromU8(entries["tree.json"]));
+  const t = raw as Tree;
   if (
     !Array.isArray(t.people) ||
     !Array.isArray(t.families) ||
     typeof t.title !== "string"
   )
-    throw Error("Неверный формат");
+    throw Error("Неверный формат дерева");
+  function restore({ path, name, type, modified }: Ref) {
+    if (!Object.hasOwn(entries, path) || !path.startsWith("media/"))
+      throw Error("Нет вложения " + name);
+    return new File([new Uint8Array(entries[path])], name, {
+      type,
+      lastModified: modified,
+    });
+  }
   const ids = new Set<string>();
   for (const p of t.people) {
     if (
+      !p.id ||
       ids.has(p.id) ||
+      !Array.isArray(p.files) ||
+      [p.birthText, p.deathText].some(
+        (v) => v !== undefined && typeof v !== "string",
+      ) ||
       Object.keys(blank()).some(
-        (k) => k !== "files" && typeof p[k] !== "string",
+        (k) =>
+          k !== "files" &&
+          typeof (p as unknown as Record<string, unknown>)[k] !== "string",
       )
     )
-      throw Error("Ошибка данных");
+      throw Error("Ошибка данных человека");
     ids.add(p.id);
-    p.files = p.files.map(
-      ({ path, name, type }: { path: string; name: string; type: string }) => {
-        if (!Object.hasOwn(entries, path)) throw Error("Нет вложения");
-        return new File([new Uint8Array(entries[path])], name, { type });
-      },
-    );
+    validateSites(p.sites);
+    p.files = (p.files as unknown as Ref[]).map(restore);
   }
-  for (const f of t.families)
+  t.linkedFiles = Object.fromEntries(
+    Object.entries(raw.linkedFiles ?? {}).map(([k, v]) => [
+      k,
+      restore(v as Ref),
+    ]),
+  );
+  for (const f of t.families) {
     if (
       !Array.isArray(f.parents) ||
       !Array.isArray(f.children) ||
       ![...f.parents, ...f.children].every((id) => ids.has(id))
     )
       throw Error("Ошибка связей");
+    validateSites(f.sites);
+  }
+  walk(records(t), (n) => {
+    if (
+      !/^[\w-]+$/.test(n.tag) ||
+      typeof n.value !== "string" ||
+      (n.dateText !== undefined && typeof n.dateText !== "string")
+    )
+      throw Error("Повреждённая запись GEDCOM");
+  });
+  if (
+    raw.inventory &&
+    JSON.stringify(raw.inventory) !== JSON.stringify(summary(t))
+  )
+    throw Error("Состав дерева отличается от сохранённой описи");
+  delete raw.inventory;
   return t;
+}
+function unzip(bytes: Uint8Array) {
+  let total = 0;
+  return unzipSync(bytes, {
+    filter: (e) => {
+      total += e.originalSize;
+      if (total > limit) throw Error("Архив превышает 512 МБ после распаковки");
+      return true;
+    },
+  });
+}
+async function verify(t: Tree, entries: Storage, original: Storage) {
+  const restored = unpack(entries);
+  if (JSON.stringify(summary(t)) !== JSON.stringify(summary(restored)))
+    throw Error("Количество записей после восстановления не совпало");
+  for (const [key, bytes] of Object.entries(original)) {
+    if (key === "tree.json") continue;
+    const saved = entries[key];
+    if (
+      !saved ||
+      saved.length !== bytes.length ||
+      !bytes.every((b, i) => b === saved[i])
+    )
+      throw Error("Проверка содержимого не пройдена: " + key);
+  }
+}
+export async function archive(t: Tree) {
+  const entries = await pack(t);
+  entries["tree.ged"] = strToU8(ged(t));
+  if (Object.values(entries).reduce((sum, b) => sum + b.length, 0) > limit)
+    throw Error("Архив больше 512 МБ. Используйте SQLite.");
+  const zip = zipSync(entries, { level: 1 });
+  await verify(t, unzip(zip), entries);
+  return zip;
+}
+export async function database(t: Tree) {
+  const { toDatabase, fromDatabase } = await import("./database");
+  const entries = await pack(t),
+    bytes = await toDatabase(entries);
+  await verify(t, await fromDatabase(bytes), entries);
+  return bytes;
+}
+function decode(bytes: Uint8Array) {
+  if (bytes[0] === 255 && bytes[1] === 254)
+    return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 254 && bytes[1] === 255)
+    return new TextDecoder("utf-16be").decode(bytes);
+  if (
+    /^1 CHAR ANSEL\s*$/im.test(strFromU8(bytes.subarray(0, 2000))) &&
+    bytes.some((b) => b > 127)
+  )
+    throw Error("Для ANSEL сначала сохраните файл в UTF-8");
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder("windows-1251").decode(bytes);
+  }
+}
+function filename(s: string) {
+  try {
+    s = decodeURIComponent(s);
+  } catch {
+    /* A literal percent is allowed in a file name. */
+  }
+  return s.replace(/\\/g, "/").split("/").pop()?.toLowerCase() || "";
+}
+function filesOf(nodes: N[]) {
+  const refs = new Set<string>();
+  walk(nodes, (n) => {
+    if (n.tag === "FILE" && n.value) refs.add(n.value);
+  });
+  return refs;
+}
+// Only user-selected files and files inside the archive are eligible. Never fetch a URI.
+export function linkMedia(t: Tree, files: File[], entries?: Storage) {
+  const nodes = records(t),
+    refs = filesOf(nodes),
+    found = new Map<string, File>();
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const used = new Set<string>();
+  for (const path of refs) {
+    const name = filename(path);
+    const choices = files.filter((f) => f.name.toLowerCase() === name);
+    if (
+      choices.length === 1 &&
+      [...refs].filter((v) => filename(v) === name).length === 1
+    )
+      found.set(path, choices[0]);
+    if (!entries) continue;
+    let key = path.replace(/\\/g, "/").replace(/^\.\//, "");
+    try {
+      key = decodeURIComponent(key);
+    } catch {
+      /* use original name */
+    }
+    if (!Object.hasOwn(entries, key)) continue;
+    const type: Record<string, string> = {
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      png: "image/png",
+      gif: "image/gif",
+      webp: "image/webp",
+      pdf: "application/pdf",
+    };
+    found.set(
+      path,
+      new File([new Uint8Array(entries[key])], key.split("/").pop()!, {
+        type: type[name.split(".").pop()!] || "",
+      }),
+    );
+  }
+  t.people.forEach((p, i) => {
+    const paths = filesOf([nodes[i]]);
+    walk([nodes[i]], (n) => {
+      if (n.tag === "OBJE" && pointer(n.value)) {
+        const target = byId.get(n.value);
+        if (target) for (const path of filesOf([target])) paths.add(path);
+      }
+    });
+    for (const path of paths) {
+      const f = found.get(path);
+      if (f) {
+        p.files.push(f);
+        used.add(path);
+      }
+    }
+  });
+  t.linkedFiles = Object.fromEntries(
+    [...found].filter(([path]) => !used.has(path)),
+  );
+  return refs.size - found.size;
+}
+export async function importData(file: File, files: File[] = []) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const title = file.name.replace(/\.[^.]+$/, "");
+  if (/\.(db|sqlite|sqlite3)$/i.test(file.name))
+    return {
+      tree: unpack(await (await import("./database")).fromDatabase(bytes)),
+      missing: 0,
+    };
+  let data = bytes,
+    entries: Storage | undefined;
+  if (/\.(zip|gdz)$/i.test(file.name)) {
+    entries = unzip(bytes);
+    if (entries["tree.json"]) return { tree: unpack(entries), missing: 0 };
+    const keys = Object.keys(entries).filter((k) => /\.ged(com)?$/i.test(k));
+    if (keys.length !== 1)
+      throw Error("В архиве нужен один файл GEDCOM или дерево Treeborn");
+    data = new Uint8Array(entries[keys[0]]);
+  }
+  const tree = parseGed(decode(data), title);
+  const missing = linkMedia(tree, files, entries);
+  return { tree, missing };
+}
+export async function read(file: File) {
+  return (await importData(file)).tree;
 }

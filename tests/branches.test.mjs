@@ -99,3 +99,40 @@ for (const reverse of [false, true]) {
   assert.equal((path.match(/Q/g) || []).length, 2);
   assert(!path.includes("NaN"));
 }
+
+const sides = {
+  people: ["child", "dad", "p1", "m1", "uncle", "aunt"]
+    .map((id) => person(id, "M"))
+    .concat(["mom", "p2", "m2", "sister"].map((id) => person(id, "F"))),
+  families: [
+    family(["mom", "dad"], ["child", "sister"]),
+    family(["m2", "m1"], ["mom", "aunt"]),
+    family(["p2", "p1"], ["uncle", "dad"]),
+  ],
+};
+const colors = new Map(sides.people.map((p) => [p.id, p.sex]));
+for (let run = 0; run < 8; run++) {
+  sides.people.push(sides.people.shift());
+  sides.families.reverse();
+  const g = layout(sides, run % 2 === 0, colors);
+  const x = (id) => g.nodes.find((n) => n.p.id === id).x;
+  assert.ok(x("dad") < x("mom"));
+  assert.ok(x("p1") < x("p2") && x("p2") < x("m1") && x("m1") < x("m2"));
+  assert.ok(x("uncle") < x("dad") && x("mom") < x("aunt"));
+  const line = g.lines.find((l) => l.ids.includes("child"));
+  assert.deepEqual(
+    new Set(line.segments.slice(2).map((s) => s.id)),
+    new Set(["child", "sister"]),
+  );
+  assert.ok(line.segments.every((s) => !s.shared && !s.d.includes("NaN")));
+}
+const solo = layout(
+  { ...sides, families: [family(["mom", "dad"], ["child"])] },
+  false,
+  colors,
+);
+assert.deepEqual(
+  solo.lines[0].segments.slice(2).map((s) => s.id),
+  ["child"],
+);
+console.log("Отец слева, мать справа, отдельные пути детей");

@@ -47,7 +47,11 @@ function pack(
     }
 }
 
-export function layout(t: Tree, reverse = false) {
+export function layout(
+  t: Tree,
+  reverse = false,
+  colors: Map<string, string> = new Map(),
+) {
   // Pack independent family trees side by side so their branches never interleave.
   const parent = new Map(t.people.map((p) => [p.id, p.id]));
   function find(id: string) {
@@ -75,10 +79,10 @@ export function layout(t: Tree, reverse = false) {
   }
   for (const f of t.families)
     if (f.parents.length) parts.get(find(f.parents[0]))?.families.push(f);
-  if (parts.size <= 1) return component(t, reverse);
+  if (parts.size <= 1) return component(t, reverse, colors);
   const blocks = [...parts.values()]
     .sort((a, b) => b.people.length - a.people.length)
-    .map((part) => component(part, reverse));
+    .map((part) => component(part, reverse, colors));
   const gap = 150;
   const width = blocks.reduce((sum, b) => sum + b.width + gap, -gap);
   let cursor = -width / 2;
@@ -108,7 +112,7 @@ export function layout(t: Tree, reverse = false) {
   }
   return output;
 }
-function component(t: Tree, reverse: boolean) {
+function component(t: Tree, reverse: boolean, colors: Map<string, string>) {
   const nodes = t.people.map((p) => ({ p, x: 0, y: 0, offset: 0 }));
   const byId = new Map(nodes.map((n) => [n.p.id, n]));
   const edges = new Map(
@@ -117,9 +121,22 @@ function component(t: Tree, reverse: boolean) {
       { up: [] as Node[], down: [] as Node[], mates: [] as Node[] },
     ]),
   );
+  const roles = new Map<string, string>();
+  for (const f of t.families)
+    for (const link of f.record?.children ?? []) {
+      if (link.tag === "HUSB" || link.tag === "WIFE")
+        roles.set(link.value, link.tag === "HUSB" ? "M" : "F");
+    }
+  function side(n: Node) {
+    const sex = ["M", "F"].includes(n.p.sex) ? n.p.sex : roles.get(n.p.id);
+    return sex === "M" ? -1 : sex === "F" ? 1 : 0;
+  }
   const families = t.families
     .map((f) => ({
-      parents: f.parents.map((id) => byId.get(id)!).filter(Boolean),
+      parents: f.parents
+        .map((id) => byId.get(id)!)
+        .filter(Boolean)
+        .sort((a, b) => side(a) - side(b)),
       children: f.children.map((id) => byId.get(id)!).filter(Boolean),
     }))
     .filter((f) => f.parents.length);
@@ -168,6 +185,7 @@ function component(t: Tree, reverse: boolean) {
           members.push(mate);
           taken.add(mate);
         }
+    members.sort((a, b) => side(a) - side(b));
     if (!rows.has(level)) rows.set(level, []);
     rows.get(level)!.push({
       nodes: members,
@@ -195,7 +213,11 @@ function component(t: Tree, reverse: boolean) {
     for (const row of direction === "up" ? layers : [...layers].reverse()) {
       const targets = new Map<Group, number>();
       for (const g of row) {
-        if (direction === "up" && g.nodes.length === 2) {
+        if (
+          direction === "up" &&
+          g.nodes.length === 2 &&
+          side(g.nodes[0]) === side(g.nodes[1])
+        ) {
           const [a, b] = g.nodes.map((n) => edges.get(n)!.up);
           if (
             a.length &&
@@ -220,6 +242,54 @@ function component(t: Tree, reverse: boolean) {
   }
   for (const [i, row] of layers.entries())
     for (const g of row) for (const n of g.nodes) n.y = i;
+  // Отделяем ветви родителей вместе с боковыми родственниками.
+  // Ветви, сходящиеся у общего предка, не разделяем искусственно.
+  const owner = new Map<Node, Group>();
+  const adjacent = new Map<Group, Set<Group>>();
+  for (const g of layers.flat()) {
+    adjacent.set(g, new Set());
+    for (const n of g.nodes) owner.set(n, g);
+  }
+  for (const n of nodes)
+    for (const parent of edges.get(n)!.up) {
+      const a = owner.get(n)!,
+        b = owner.get(parent)!;
+      adjacent.get(a)!.add(b);
+      adjacent.get(b)!.add(a);
+    }
+  const splits: { center: Group; branches: Map<Group, number> }[] = [];
+  for (const g of layers.flat()) {
+    const anchors = g.nodes.filter((n) => edges.get(n)!.up.length);
+    if (anchors.length < 2) continue;
+    const branches = new Map<Group, number>();
+    for (const n of anchors) {
+      const branch = new Set(
+        edges.get(n)!.up.map((parent) => owner.get(parent)!),
+      );
+      branch.delete(g);
+      for (const near of branch)
+        for (const next of adjacent.get(near)!)
+          if (next !== g) branch.add(next);
+      for (const item of branch)
+        branches.set(item, branches.has(item) ? NaN : n.offset);
+    }
+    for (const [item, pos] of branches)
+      if (!Number.isFinite(pos)) branches.delete(item);
+    if (branches.size) splits.push({ center: g, branches });
+  }
+  function separate() {
+    for (const g of layers.flat()) g.nodes.sort((a, b) => side(a) - side(b));
+    for (const { center, branches } of splits)
+      for (const row of layers) {
+        const chosen = row.filter((g) => g === center || branches.has(g));
+        chosen.sort((a, b) => (branches.get(a) ?? 0) - (branches.get(b) ?? 0));
+        let next = 0;
+        row.forEach((g, i) => {
+          if (g === center || branches.has(g)) row[i] = chosen[next++];
+        });
+      }
+  }
+  separate();
   const base = layers.map((row) => row.slice());
   const members = new Map(layers.flat().map((g) => [g, g.nodes.slice()]));
   let bestScore = Infinity;
@@ -232,6 +302,7 @@ function component(t: Tree, reverse: boolean) {
       offsets(g);
     }
     if (attempt || count === 1) orderBranches(layers, families, attempt + 1);
+    separate();
     const candidate = route();
     const score =
       candidate.intersections * 100000 + candidate.width + candidate.height;
@@ -332,7 +403,7 @@ function component(t: Tree, reverse: boolean) {
         path: string;
         ids: string[];
         dx: number;
-        segments: { id: string; d: string; shared?: string }[];
+        segments: { id: string; d: string }[];
       }[] = [],
       hearts: { x: number; y: number }[] = [];
     const sign = reverse ? -1 : 1;
@@ -388,7 +459,7 @@ function component(t: Tree, reverse: boolean) {
       const [a, b] = parents;
       const far = b && Math.abs(a.x - b.x) > pairStep + 1;
       const y = a.y + (far ? sign * (reverse ? 151 : 108) : 0);
-      const segments: { id: string; d: string; shared?: string }[] = [];
+      const segments: { id: string; d: string }[] = [];
       if (b) {
         hearts.push({ x, y });
         for (const p of parents)
@@ -415,49 +486,67 @@ function component(t: Tree, reverse: boolean) {
           });
       }
       if (children.length) {
-        // Leave the rounded elbow above the portrait, including in reversed trees.
-        const track = a.y + sign * ((reverse ? 161 : 111) + 16 * lane);
-        const only = children.length === 1 ? children[0] : undefined;
-        // Within the flat top of a card, enter vertically instead of jogging to the centre.
-        const straight = only && Math.abs(only.x - x) <= 72;
-        const xs = children.map((n) => n.x);
-        // Bend the two outer elbows; interior joins remain connected to the bus.
-        const lo = Math.min(x, ...xs),
-          hi = Math.max(x, ...xs);
-        const stops = [...new Set([x, ...xs])].sort((a, b) => a - b);
-        const radius = (pos: number) => {
-          if (stops.length < 2 || straight) return 0;
-          if (pos === lo) return Math.min(14, (stops[1] - lo) / 2);
-          if (pos === hi)
-            return -Math.min(14, (hi - stops[stops.length - 2]) / 2);
-          return 0;
-        };
-        let d = "M" + x + " " + y;
-        if (straight) d += " V" + only.y;
-        else {
-          const r = radius(x);
-          d += " V" + (track - sign * Math.abs(r));
-          if (r) d += " Q" + x + " " + track + " " + (x + r) + " " + track;
-          d +=
-            " M" + (lo + radius(lo)) + " " + track + " H" + (hi + radius(hi));
+        // Один непрерывный путь от ребёнка до союза родителей.
+        // Для разных цветов в одной семье разводим пути в отдельные полосы.
+        const channels = new Map<string, Node[]>();
+        for (const n of children) {
+          const key = colors.get(n.p.id) ?? "";
+          if (!channels.has(key)) channels.set(key, []);
+          channels.get(key)!.push(n);
         }
-        segments.push({ id: a.p.id, shared: b?.p.id, d });
-        if (!straight)
-          for (const child of children) {
-            const r = radius(child.x);
-            let leg = "M" + (child.x + r) + " " + track;
-            if (r)
-              leg +=
-                " Q" +
-                child.x +
-                " " +
-                track +
-                " " +
-                child.x +
-                " " +
-                (track + sign * Math.abs(r));
-            segments.push({ id: child.p.id, d: leg + " V" + child.y });
+        const middle = x;
+        let index = 0;
+        for (const children of channels.values()) {
+          const shift =
+            (index++ - (channels.size - 1) / 2) *
+            Math.min(7, 14 / Math.max(1, channels.size - 1));
+          const x = middle + shift;
+          // Leave the rounded elbow above the portrait, including in reversed trees.
+          const track =
+            a.y + sign * ((reverse ? 161 : 111) + 16 * lane + shift);
+          const only = children.length === 1 ? children[0] : undefined;
+          // Within the flat top of a card, enter vertically instead of jogging to the centre.
+          const straight =
+            channels.size === 1 && only && Math.abs(only.x - x) <= 72;
+          const xs = children.map((n) => n.x);
+          // Bend the two outer elbows; interior joins remain connected to the bus.
+          const lo = Math.min(x, ...xs),
+            hi = Math.max(x, ...xs);
+          const stops = [...new Set([x, ...xs])].sort((a, b) => a - b);
+          const radius = (pos: number) => {
+            if (stops.length < 2 || straight) return 0;
+            if (pos === lo) return Math.min(14, (stops[1] - lo) / 2);
+            if (pos === hi)
+              return -Math.min(14, (hi - stops[stops.length - 2]) / 2);
+            return 0;
+          };
+          let d = "M" + x + " " + y;
+          if (straight) d += " V" + only.y;
+          else {
+            const r = radius(x);
+            d += " V" + (track - sign * Math.abs(r));
+            if (r) d += " Q" + x + " " + track + " " + (x + r) + " " + track;
+            d +=
+              " M" + (lo + radius(lo)) + " " + track + " H" + (hi + radius(hi));
           }
+          segments.push({ id: children[0].p.id, d });
+          if (!straight)
+            for (const child of children) {
+              const r = radius(child.x);
+              let leg = "M" + (child.x + r) + " " + track;
+              if (r)
+                leg +=
+                  " Q" +
+                  child.x +
+                  " " +
+                  track +
+                  " " +
+                  child.x +
+                  " " +
+                  (track + sign * Math.abs(r));
+              segments.push({ id: child.p.id, d: leg + " V" + child.y });
+            }
+        }
       }
       lines.push({
         path: segments.map((s) => s.d).join(" "),
@@ -535,7 +624,7 @@ function orderBranches(
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   }
-  const moves = layers.flatMap((row) => row.map((g, i) => ({ row, i })));
+  const moves = layers.flatMap((row) => row.map((_, i) => ({ row, i })));
   let cost = 0,
     best = 0;
   let order = layers.map((row) => row.slice()),
@@ -550,7 +639,12 @@ function orderBranches(
           ? i + 1
           : i;
     const b = row[j];
-    if (i === j && a.nodes.length === 1) continue;
+    if (
+      i === j &&
+      (a.nodes.length === 1 ||
+        a.nodes.some((n) => n.p.sex !== a.nodes[0].p.sex))
+    )
+      continue;
     const m = owner.get(a.nodes[0])!,
       n = owner.get(b.nodes[0])!;
     const id = (pairs.get(Math.min(m, n) * stride + Math.max(m, n)) ?? 0) - 1;
@@ -577,4 +671,3 @@ function orderBranches(
     if (k && state[k - 1] < 0) g.nodes.reverse();
   });
 }
-

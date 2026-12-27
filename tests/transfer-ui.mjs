@@ -1,0 +1,72 @@
+import { chromium } from "playwright-core";
+import { preview } from "vite";
+import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
+const server = await preview({
+  preview: { host: "127.0.0.1", port: 4188, strictPort: true },
+});
+const b = await chromium.launch({ channel: "msedge" });
+try {
+  const page = await b.newPage({ viewport: { width: 1150, height: 770 } });
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on("pageerror", (e) => {
+    errors.push(e.message);
+    console.error(e.message);
+  });
+  const click = (name) => page.getByText(name, { exact: true }).first().click();
+  await page.goto("http://127.0.0.1:4188");
+  const wait = async (n) =>
+    page.waitForFunction(
+      (count) => document.querySelectorAll(".person").length === count,
+      n,
+    );
+  await wait(14);
+  const pick = async (name, buffer) => {
+    await page
+      .locator("input[hidden]")
+      .setInputFiles({ name, buffer, mimeType: "application/octet-stream" });
+    await page.locator("article table").waitFor();
+  };
+  const save = async (label) => {
+    await page.getByTitle("Импорт и экспорт").click();
+    const event = page.waitForEvent("download");
+    await click(label);
+    const file = await event;
+    return readFile(await file.path());
+  };
+  const db = await save("База SQLite с файлами");
+  assert.equal(db.slice(0, 15).toString(), "SQLite format 3");
+  const input = Buffer.from(
+    "0 HEAD\n1 GEDC\n2 VERS 7.0\n0 @I1@ INDI\n1 NAME A /One/\n1 NOTE Hello\n1 NOTE Again\n0 TRLR",
+  );
+  await pick("test.ged", input);
+  await click("Заменить дерево");
+  await wait(1);
+  await page.reload();
+  await wait(1);
+  await pick("test.ged", input);
+  await click("Объединить с текущим деревом");
+  await page.locator("article select").selectOption("@I1@");
+  await click("Объединить деревья");
+  await page.locator("article").waitFor({ state: "detached" });
+  await wait(1);
+  const result = (await save("GEDCOM 7.0 без вложений")).toString();
+  assert.match(result, /2 VERS 7\.0/);
+  assert.equal(result.match(/^1 NOTE /gm).length, 2);
+  await pick("test.sqlite", db);
+  await click("Заменить дерево");
+  await wait(14);
+  assert.equal(await page.locator(".person img").count(), 14);
+  await page.getByTitle("Импорт и экспорт").click();
+  await click("Восстановить резервную копию");
+  await click("Восстановить копию");
+  await wait(1);
+  await page.reload();
+  await wait(1);
+  assert.deepEqual(errors, []);
+  console.log("SQLite, merge, GEDCOM 7 and backup UI OK");
+} finally {
+  await b.close();
+  await server.close();
+}

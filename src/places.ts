@@ -48,6 +48,7 @@ export function entries(tree: Tree) {
         kind: "BIRT",
         place: p.place,
         date: p.born,
+        dateText: p.birthText,
         point: p.birthPoint,
       });
     if (p.deathPlace)
@@ -55,6 +56,7 @@ export function entries(tree: Tree) {
         kind: "DEAT",
         place: p.deathPlace,
         date: p.died === "Y" ? "" : p.died,
+        dateText: p.deathText,
         point: p.deathPoint,
       });
     for (const e of p.sites ?? []) add(p, e, e);
@@ -77,10 +79,12 @@ export function saveSite(p: Person, site: Site, original?: Site) {
   if (site.kind === "BIRT") {
     p.place = site.place;
     p.born = site.date;
+    p.birthText = site.dateText;
     p.birthPoint = site.point;
   } else if (site.kind === "DEAT") {
     p.deathPlace = site.place;
     p.died = site.date || "Y";
+    p.deathText = site.dateText;
     p.deathPoint = site.point;
   } else {
     p.sites ??= [];

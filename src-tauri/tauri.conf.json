@@ -13,6 +13,7 @@
     "windows": [
       {
         "dragDropEnabled": false,
+        "zoomHotkeysEnabled": true,
         "title": "Treeborn",
         "width": 1440,
         "height": 900

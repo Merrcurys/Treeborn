@@ -1,5 +1,15 @@
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
+  import { ShieldAlert } from "@lucide/svelte";
+  import ArchivePage from "../ArchivePage.svelte";
+  import PersonSheet from "../PersonSheet.svelte";
+  import Problems from "../Problems.svelte";
+  import { profile, commitProfile, value, type Profile } from "../facts";
+  import { first } from "../gedcom";
+  import { localDate } from "../dates";
+  import { anonymousNames } from "../anonymous";
+  import { gestures } from "../gestures";
+  import { treeImage } from "../treeImage";
   import Explore from "../Explore.svelte";
   import Stats from "../Stats.svelte";
   import {
@@ -9,7 +19,6 @@
     Sun,
     Map as MapIcon,
     CalendarDays,
-    Paperclip,
   } from "@lucide/svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   const appWindow = isTauri() ? getCurrentWindow() : null;
@@ -41,14 +50,32 @@
   });
   function navigate(label: string) {
     close();
-    if (["Дерево", "Статистика", "Карта", "Календарь"].includes(label)) {
+    if (
+      [
+        "Дерево",
+        "Статистика",
+        "Карта",
+        "Календарь",
+        "Проблемы",
+        "Фотографии",
+        "Документы",
+      ].includes(label)
+    ) {
       if (label === "Дерево" && page === label) center();
       page = label;
     } else show(label);
   }
 
   import Backdrop from "../Backdrop.svelte";
-  import { defaults, lineages, filterTree, life, displayName } from "../view";
+  import {
+    defaults,
+    lineages,
+    filterTree,
+    life,
+    displayName,
+    cardDates,
+    maidenLine,
+  } from "../view";
   let view = $state({
     ...defaults,
     ...JSON.parse(localStorage.getItem("treeborn-view") || "{}"),
@@ -68,7 +95,7 @@
 
   import { kinship } from "../kinship";
   import { onMount } from "svelte";
-  import { get, set } from "idb-keyval";
+  import { get, set, setMany } from "idb-keyval";
   import {
     Network,
     UsersRound,
@@ -87,8 +114,6 @@
     Upload,
     CloudCheck,
     Pencil,
-    Trash2,
-    FileText,
     FolderPlus,
     LocateFixed,
     ArrowDownToLine,
@@ -96,15 +121,20 @@
   } from "@lucide/svelte";
   import {
     blank,
+    splitGiven,
     demo,
     layout,
     full,
-    years,
     photo,
     type Person,
     type Tree,
   } from "../tree";
-  import { archive, ged, download, read } from "../io";
+  import { archive, ged, download, importData, database } from "../io";
+  import ImportReport from "../ImportReport.svelte";
+  let missing = $state(0),
+    restoring = $state(false),
+    busy = $state(false),
+    hasBackup = $state(false);
   import "@fontsource-variable/manrope";
   import "@fontsource/lora/500.css";
   import "../style.css";
@@ -129,7 +159,7 @@
     x = $state(0),
     y = $state(0);
   let picker: HTMLInputElement = $state(undefined!);
-  let drag: { x: number; y: number } | null = $state(null);
+  let form = $state<Profile>();
   const nav = [
     ["Дерево", Network],
     ["Люди", UsersRound],
@@ -138,6 +168,7 @@
     ["Карта", MapIcon],
     ["Календарь", CalendarDays],
     ["Статистика", ChartNoAxesColumn],
+    ["Проблемы", ShieldAlert],
   ] as const;
   const urls = new Map<File, string>();
   function url(f: File) {
@@ -152,6 +183,9 @@
   let root = $derived(
     tree.people.find((p) => p.id === tree.root) ?? tree.people[0],
   );
+  let placeholders = $derived(anonymousNames(tree));
+  const personTitle = (p: Person) =>
+    placeholders.get(p.id)?.replace("\n", " ") ?? full(p);
   let labels = $derived(kinship(tree, root?.id || ""));
   function anchor(id: string) {
     tree.root = id;
@@ -159,6 +193,12 @@
     center();
     close();
     persist();
+  }
+  function roleFor(p: Person) {
+    const role = labels.get(p.id);
+    return role && placeholders.get(p.id)?.startsWith(role + "\n")
+      ? ""
+      : role || "";
   }
   let groups = $derived(lineages(tree, root?.id || ""));
   let visible = $derived(
@@ -169,17 +209,26 @@
           view.scope === "direct" ? groups.direct : groups.children,
         ),
   );
-  let graph = $derived(layout(visible, view.reverse));
   let colors = $derived.by(() => {
     const result = new Map<string, string>();
     if (view.lineColor === "mono") return result;
+    const index = new Map(tree.people.map((p) => [p.id, p]));
+    const surnames = new Map<string, string>();
+    if (view.lineColor === "surname")
+      for (const family of tree.families) {
+        const father = family.parents
+          .map((id) => index.get(id))
+          .find((p) => p?.sex === "M");
+        if (father?.last.trim())
+          for (const id of family.children) surnames.set(id, father.last);
+      }
     for (const p of tree.people) {
       if (view.lineColor === "sex") {
         if (p.sex === "M") result.set(p.id, dark ? "#74bff9" : "#479bda");
         if (p.sex === "F") result.set(p.id, dark ? "#ff98be" : "#dc719f");
-      } else if (p.last.trim()) {
+      } else if (surnames.has(p.id) || p.last.trim()) {
         let hash = 0;
-        for (const c of p.last.trim().toLowerCase())
+        for (const c of (surnames.get(p.id) ?? p.last).trim().toLowerCase())
           hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0;
         result.set(
           p.id,
@@ -190,13 +239,22 @@
     return result;
   });
 
+  let graph = $derived(layout(visible, view.reverse, colors));
   let current = $derived(tree.people.find((p) => p.id === selected));
-  let media = $derived(
-    tree.people.flatMap((p) => p.files.map((file) => ({ p, file }))),
-  );
+  let media = $derived([
+    ...tree.people.flatMap((p) => p.files.map((file) => ({ p, file }))),
+    ...Object.values(tree.linkedFiles ?? {}).map((file) => ({
+      p: undefined,
+      file,
+    })),
+  ]);
   let matches = $derived(
     tree.people.filter((p) =>
-      full(p).toLowerCase().includes(query.toLowerCase()),
+      [
+        personTitle(p),
+        p.maiden,
+        p.record && value(first(p.record, "NAME"), "NICK"),
+      ].some((text) => text?.toLowerCase().includes(query.toLowerCase())),
     ),
   );
   let fit = $derived(
@@ -231,6 +289,7 @@
         tree.root ??=
           tree.people.find((p) => p.id === "I9")?.id ?? tree.people[0]?.id;
         selected = root?.id || "";
+        hasBackup = !!(await get("treeborn-backup-time"));
         ready = true;
         status = "Локальное хранение";
       } catch (e) {
@@ -275,14 +334,28 @@
     x = dx + ((x - dx) * z) / prev;
     y = dy + ((y - dy) * z) / prev;
   }
-  function wheel(e: WheelEvent) {
-    e.preventDefault();
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    zoom(
-      z * Math.exp(-e.deltaY * 0.0015),
-      e.clientX - rect.left - width / 2,
-      e.clientY - rect.top - height / 2,
-    );
+  async function imageExport(format: "png" | "jpeg") {
+    if (busy) return;
+    close();
+    busy = true;
+    try {
+      await download(
+        await treeImage(
+          graph,
+          anonymousNames(tree, true),
+          view,
+          labels,
+          colors,
+          dark,
+          format,
+          tree.title || "Treeborn",
+        ),
+      );
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+    }
   }
   function focus(id: string) {
     page = "Дерево";
@@ -298,11 +371,24 @@
   }
   function open(p: Person) {
     selected = p.id;
+    prepareDraft(p);
     show("Карточка");
+  }
+  function prepareDraft(p?: Person) {
+    draft = p
+      ? {
+          ...p,
+          ...(p.patronymic === undefined ? splitGiven(p.name) : {}),
+          files: [...p.files],
+        }
+      : { ...blank(), patronymic: "" };
+    form = profile(draft, tree);
+    draft.born = localDate(draft.born, draft.birthText);
+    if (draft.died !== "Y") draft.died = localDate(draft.died, draft.deathText);
   }
   function edit(p?: Person, rel = "") {
     editing = !!p;
-    draft = p ? { ...p, files: [...p.files] } : blank();
+    prepareDraft(p);
     relation = rel;
     partner =
       couples.length === 1
@@ -312,12 +398,21 @@
   }
   function savePerson() {
     draft.name = draft.name.trim();
+    draft.patronymic = draft.patronymic?.trim();
     draft.last = draft.last.trim();
-    if (!full(draft).trim()) {
+    if (
+      !full(draft).trim() &&
+      !(editing
+        ? relatives.length || (current && !full(current).trim())
+        : current && relation)
+    ) {
       problem = "Введите имя или фамилию";
       return;
     }
+    if (editing && current?.deathPlace !== draft.deathPlace)
+      delete draft.deathPoint;
     if (editing && current?.place !== draft.place) delete draft.birthPoint;
+    if (form) commitProfile(draft, form, tree);
     if (editing)
       tree.people = tree.people.map((p) => (p.id === draft.id ? draft : p));
     else {
@@ -372,26 +467,91 @@
     center();
     persist();
   }
-  async function loadFile(f: File) {
+  async function loadFiles(files: File[]) {
+    if (busy) return;
+    busy = true;
     try {
-      pending = await read(f);
+      const data = files.filter((f) =>
+        /\.(ged|gedcom|gdz|zip|db|sqlite|sqlite3)$/i.test(f.name),
+      );
+      if (data.length !== 1)
+        throw Error(
+          "Выберите один файл дерева и при необходимости его фотографии и документы.",
+        );
+      const result = await importData(
+        data[0],
+        files.filter((f) => f !== data[0]),
+      );
+      pending = result.tree;
+      missing = result.missing;
+      restoring = false;
       show("Заменить дерево?");
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+    }
+  }
+  async function restore() {
+    try {
+      const saved = await get<Tree>("treeborn-backup");
+      if (!saved) throw Error("Нет резервной копии");
+      pending = saved;
+      restoring = true;
+      missing = 0;
+      show("Резервная копия");
     } catch (e) {
       fail(e);
     }
   }
-  async function output(zip: boolean) {
+  async function replaceTree(next: Tree) {
+    if (busy) return;
+    busy = true;
+    try {
+      const snapshot = $state.snapshot(next);
+      await setMany([
+        ["treeborn-backup", $state.snapshot(tree)],
+        ["treeborn-backup-time", Date.now()],
+        ["treeborn", snapshot],
+      ]);
+      hasBackup = true;
+      release();
+      tree = snapshot;
+      selected = tree.root || tree.people[0]?.id || "";
+      close();
+      center();
+      page = "Дерево";
+      status = "Сохранено локально";
+      pending = { title: "", people: [], families: [] };
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+    }
+  }
+  async function output(format: "zip" | "5.5.1" | "7.0" | "sqlite") {
+    if (busy) return;
+    busy = true;
     close();
     try {
-      const data = zip ? new Uint8Array(await archive(tree)) : ged(tree);
+      const current = $state.snapshot(tree);
+      const data =
+        format === "zip"
+          ? new Uint8Array(await archive(current))
+          : format === "sqlite"
+            ? new Uint8Array(await database(current))
+            : ged(current, format);
+      const ext =
+        format === "zip" || format === "sqlite"
+          ? "." + format
+          : "-" + format + ".ged";
       await download(
-        new File(
-          [data],
-          tree.title.replace(/[\\/:*?"<>|]/g, "_") + (zip ? ".zip" : ".ged"),
-        ),
+        new File([data], current.title.replace(/[\\/:*?"<>|]/g, "_") + ext),
       );
     } catch (e) {
       fail(e);
+    } finally {
+      busy = false;
     }
   }
   function attach(list: FileList | null) {
@@ -408,13 +568,6 @@
     if (e.key === "Escape") {
       if (preview) preview = undefined!;
       else close();
-    }
-  }}
-  onpointerup={() => (drag = null)}
-  onpointermove={(e) => {
-    if (drag) {
-      x = e.clientX - drag.x;
-      y = e.clientY - drag.y;
     }
   }}
 />
@@ -449,6 +602,7 @@
     <button title="Поиск" onclick={() => show("Поиск")}><Search /></button>
     <button
       class="border"
+      disabled={busy || !ready}
       title="Импорт и экспорт"
       onclick={() => (menu = menu === "file" ? "" : "file")}
     >
@@ -480,23 +634,32 @@
   hidden
   bind:this={picker}
   type="file"
-  accept=".ged,.gedcom,.zip"
+  multiple
   onchange={() => {
-    const f = picker.files?.[0];
-    if (f) loadFile(f);
+    if (picker.files?.length) loadFiles(Array.from(picker.files));
     picker.value = "";
   }}
 />
-{#if page === "Статистика"}<Stats
+{#if page === "Фотографии" || page === "Документы"}
+  {#key page}<ArchivePage
+      mode={page}
+      {media}
+      {open}
+      {url}
+      view={(file) => (preview = file)}
+      save={(file) => download(file).catch(fail)}
+    />{/key}
+{:else if page === "Проблемы"}<Problems {tree} {open} />
+{:else if page === "Статистика"}<Stats
     {tree}
     root={root?.id || ""}
-  />{:else if page !== "Дерево"}<Explore
-    {tree}
-    root={root?.id || ""}
-    mode={page}
-    {persist}
-    {open}
-  />{:else}
+  />{:else if page !== "Дерево"}{#key page}<Explore
+      {tree}
+      root={root?.id || ""}
+      mode={page}
+      {persist}
+      {open}
+    />{/key}{:else}
   <section class={{ dots: view.dots, horizontal: view.horizontal }}>
     <div class="bar">
       <div>
@@ -537,14 +700,16 @@
       role="application"
       bind:clientWidth={width}
       bind:clientHeight={height}
-      {@attach (el) => {
-        el.addEventListener("wheel", wheel, { passive: false });
-        return () => el.removeEventListener("wheel", wheel);
-      }}
-      onpointerdown={(e) => {
-        if (!(e.target as HTMLElement).closest("button"))
-          drag = { x: e.clientX - x, y: e.clientY - y };
-      }}
+      {@attach (el) =>
+        gestures(
+          el,
+          (dx, dy) => {
+            x += dx;
+            y += dy;
+          },
+          (factor, dx, dy) => zoom(z * factor, dx, dy),
+          center,
+        )}
     >
       <div class="world" style:transform={"translate(" + x + "px," + y + "px)"}>
         <div class="plane" style:zoom={scale}>
@@ -565,13 +730,6 @@
                   {:else}
                     {#each line.segments as segment}
                       <path d={segment.d} stroke={colors.get(segment.id)} />
-                      {#if segment.shared && colors.get(segment.shared) !== colors.get(segment.id)}
-                        <path
-                          d={segment.d}
-                          stroke={colors.get(segment.shared)}
-                          stroke-dasharray="9 12"
-                        />
-                      {/if}
                     {/each}
                   {/if}
                 </g>
@@ -586,6 +744,9 @@
               <Heart />
             </div>{/each}
           {#each graph.nodes as { x: nx, y: ny, p } (p.id)}
+            {const role = $derived(view.relations ? roleFor(p) : "")}
+            {const dates = $derived(cardDates(p, view.dates))}
+            {const portrait = $derived(view.avatars && p.files.some(photo))}
             <div
               class={["node", { selected: selected === p.id }]}
               style:left={nx * sx + "px"}
@@ -595,37 +756,35 @@
                 class={[
                   "person",
                   {
+                    anonymous: placeholders.has(p.id),
                     memorial: view.ribbon && !!p.died,
-                    portrait: view.avatars && p.files.some(photo),
+                    portrait,
                   },
                 ]}
                 onclick={() => open(p)}
                 onpointerenter={() => (hover = p.id)}
                 onpointerleave={() => (hover = "")}
                 title={[
-                  view.relations ? labels.get(p.id) : "",
-                  full(p),
-                  years(p),
+                  role,
+                  personTitle(p),
+                  view.maiden ? maidenLine(p) : "",
+                  life(p),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
               >
-                {#if view.avatars && p.files.some(photo)}{@render avatar(
-                    p,
-                  )}{/if}
-                {#if view.relations && labels.has(p.id)}<em
-                    class={{ long: (labels.get(p.id)?.length ?? 0) > 20 }}
-                  >
-                    {labels.get(p.id)}
-                  </em>{/if}
+                {#if portrait}{@render avatar(p)}{/if}
+                {#if role}<em>{role}</em>{/if}
                 <strong class={{ tight: full(p).length > 27 }}>
-                  {p.last}{#if view.maiden && p.maiden && p.maiden !== p.last}
-                    ({p.maiden}){/if}{#if p.last && p.name}<br
-                    />{/if}{displayName(p, view.patronymic)}
+                  {#if placeholders.has(p.id)}{placeholders.get(
+                      p.id,
+                    )}{:else}{p.last}{#if p.last && displayName(p, view.patronymic)}<br
+                      />{/if}{displayName(p, view.patronymic)}{/if}
                 </strong>
-                {#if (view.dates === "all" || (view.dates === "dead" && p.died)) && (p.born || p.died)}<small>
-                    {life(p)}
-                  </small>{/if}
+                {#if view.maiden && maidenLine(p)}<i class="maiden">
+                    {maidenLine(p)}
+                  </i>{/if}
+                {#if dates}<small>{dates}</small>{/if}
               </button>
               <button
                 class="add"
@@ -653,7 +812,10 @@
       <div class="zoom">
         <button title="Уменьшить" onclick={() => zoom(z / 1.2)}>
           <Minus />
-        </button><button onclick={() => zoom(1)}>
+        </button><button
+          title="Масштаб дерева · прокрутка двумя пальцами или Ctrl + / −"
+          onclick={() => zoom(1)}
+        >
           {Math.round(z * 100)}%
         </button><button title="Увеличить" onclick={() => zoom(z * 1.2)}>
           <Plus />
@@ -677,7 +839,7 @@
             onchange={(e) => anchor(e.currentTarget.value)}
           >
             {#each tree.people as p}<option value={p.id}>
-                {full(p)}
+                {personTitle(p)}
               </option>{/each}
           </select>
         </label>{/if}
@@ -719,7 +881,7 @@
       {#if view.lineColor !== "mono"}<small class="legend">
           {view.lineColor === "sex"
             ? "Мужчины — голубой, женщины — розовый."
-            : "У каждой фамилии свой цвет."} На общей линии чередуются цвета родителей.
+            : "Цвет линии ребёнка соответствует фамилии отца, если она известна."}
         </small>{/if}
       {#each ["avatars", "background"] as key}
         <label>
@@ -758,12 +920,30 @@
           picker.click();
         }}
       >
-        <Upload />Открыть GEDCOM или ZIP
+        <Upload />Открыть GEDCOM, ZIP или SQLite
       </button>
-      <button onclick={() => output(false)}>
-        <Download />GEDCOM без вложений
+      <button disabled={!graph.nodes.length} onclick={() => imageExport("png")}>
+        <Download />Дерево в PNG
       </button>
-      <button onclick={() => output(true)}>
+      <button
+        disabled={!graph.nodes.length}
+        onclick={() => imageExport("jpeg")}
+      >
+        <Download />Дерево в JPEG
+      </button>
+      <button onclick={() => output("5.5.1")}>
+        <Download /><span>GEDCOM без вложений</span><small>5.5.1</small>
+      </button>
+      <button onclick={() => output("7.0")}>
+        <Download />GEDCOM 7.0 без вложений
+      </button>
+      <button onclick={() => output("sqlite")}>
+        <Download />База SQLite с файлами
+      </button>
+      {#if hasBackup}<button onclick={restore}>
+          <Upload />Восстановить резервную копию
+        </button>{/if}
+      <button onclick={() => output("zip")}>
         <Download />ZIP со всеми файлами
       </button>
     {/if}
@@ -772,252 +952,87 @@
 {#if panel}
   <div class="overlay">
     <button class="cover" aria-label="Закрыть" onclick={close}></button>
-    <article>
-      <div class="row">
-        <h2>{panel}</h2>
-        <button title="Закрыть" onclick={close}><X /></button>
-      </div>
-      {#if panel === "Поиск" || panel === "Люди"}
-        <input placeholder="Введите имя или фамилию" bind:value={query} />
-        {#each matches as p}<div class="row">
-            <button onclick={() => open(p)}>
-              {@render avatar(p)}{full(p)}
-            </button><button title="На дереве" onclick={() => focus(p.id)}>
-              <Focus />
+    {#if form && ["Карточка", "Редактировать", "Добавить человека"].includes(panel)}
+      {#key draft.id}
+        <PersonSheet
+          {personTitle}
+          {tree}
+          {current}
+          bind:draft
+          bind:form
+          bind:relation
+          bind:partner
+          creating={panel === "Добавить человека"}
+          editing={panel !== "Карточка"}
+          roleLabel={current ? roleFor(current) : ""}
+          isRoot={root?.id === selected}
+          {close}
+          {open}
+          {edit}
+          {attach}
+          {avatar}
+          {url}
+          save={savePerson}
+          focus={() => focus(selected)}
+          anchor={() => anchor(selected)}
+          remove={() => show("Удалить человека?")}
+          viewFile={(f) => (photo(f) ? (preview = f) : download(f).catch(fail))}
+        />
+      {/key}
+    {:else}
+      <article>
+        <div class="row">
+          <h2>{panel}</h2>
+          <button title="Закрыть" onclick={close}><X /></button>
+        </div>
+        {#if panel === "Поиск" || panel === "Люди"}
+          <input placeholder="Введите имя или фамилию" bind:value={query} />
+          {#each matches as p}<div class="row">
+              <button onclick={() => open(p)}>
+                {@render avatar(p)}{personTitle(p)}
+              </button><button title="На дереве" onclick={() => focus(p.id)}>
+                <Focus />
+              </button>
+            </div>{:else}<p>Никого не найдено</p>{/each}
+        {:else if panel === "Удалить человека?"}
+          <p>
+            Будут удалены {current ? personTitle(current) : ""}, все связи этого
+            человека и его файлы.
+          </p>
+          <button class="primary" onclick={remove}>Удалить</button>
+        {:else if panel === "Заменить дерево?" || panel === "Резервная копия"}
+          <ImportReport
+            {tree}
+            incoming={pending}
+            {missing}
+            {busy}
+            restore={restoring}
+            accept={replaceTree}
+            backup={() => output("zip")}
+          />
+        {:else}
+          <form
+            onsubmit={preventDefault(() => {
+              if (panel === "Новое дерево") {
+                replaceTree({ title, people: [], families: [] });
+                return;
+              } else tree.title = title;
+              persist();
+              close();
+            })}
+          >
+            <input placeholder="Название дерева" required bind:value={title} />
+            {#if panel === "Новое дерево"}<p>
+                Новое дерево заменит текущее вместе со всеми вложениями.
+                Предварительно сохраните архив через «Импорт и экспорт».
+              </p>{/if}
+            <button class="primary">
+              {panel === "Новое дерево" ? "Заменить дерево" : "Сохранить"}
             </button>
-          </div>{:else}<p>Никого не найдено</p>{/each}
-      {:else if panel === "Карточка" && current}
-        <div class="profile">
-          {@render avatar(current)}
-          <h2>{full(current)}</h2>
-          {#if labels.has(current.id)}<em>{labels.get(current.id)}</em> ·
-          {/if}
-          {years(current)}{#if current.id !== root?.id}<div>
-              <button onclick={() => anchor(selected)}>
-                Считать родство от этого человека
-              </button>
-            </div>{/if}
-        </div>
-        <div class="actions">
-          <button class="primary" onclick={() => edit(undefined, "Ребёнок")}>
-            <Plus />Родственник
-          </button><button class="border" onclick={() => edit(current)}>
-            <Pencil />Изменить
-          </button><button title="На дереве" onclick={() => focus(selected)}>
-            <Focus />
-          </button><button
-            title="Удалить"
-            onclick={() => show("Удалить человека?")}
-          >
-            <Trash2 />
-          </button>
-        </div>
-        {#if current.born}<p>
-            Рождение · {current.born}
-            {current.place}
-          </p>{:else if current.place}<p>{current.place}</p>{/if}
-        {#if current.died}<p>
-            {current.died === "Y" ? "Нет в живых" : "Смерть · " + current.died}
-          </p>{/if}
-        <p>{current.note}</p>
-        <h3>Близкие родственники</h3>
-        {#each tree.people.filter((p) => p.id !== selected && relatives.some( (f) => [...f.parents, ...f.children].includes(p.id) )) as p}
-          <button onclick={() => open(p)}>
-            {@render avatar(p)}{full(p)}
-          </button>
-        {:else}<small>Связей пока нет</small>{/each}
-        <h3>Фотографии и документы</h3>
-        {#each current.files as f}<button
-            onclick={() => (photo(f) ? (preview = f) : download(f).catch(fail))}
-          >
-            {#if photo(f)}<img
-                class="avatar"
-                src={url(f)}
-                alt=""
-              />{:else}<Download />{/if}{f.name}
-          </button>{/each}
-        <button class="border" onclick={() => edit(current)}>
-          <Plus />Добавить файлы
-        </button>
-      {:else if panel === "Редактировать" || panel === "Добавить человека"}
-        <form onsubmit={preventDefault(savePerson)}>
-          {#if !editing && current}
-            <label>
-              Связь с персоной «{full(current)}»<select bind:value={relation}>
-                <option value="">
-                  Без связи
-                </option>{#if !parents || parents.parents.length < 2}<option>
-                    Родитель
-                  </option>{/if}<option>Ребёнок</option><option>
-                  Супруги
-                </option>
-              </select>
-            </label>
-            {#if relation === "Ребёнок" && couples.some((f) => f.parents.length > 1)}
-              <label>
-                Второй родитель<select bind:value={partner}>
-                  <option value="">
-                    Не указан
-                  </option>{#each tree.people.filter((p) => p.id !== selected && couples.some( (f) => f.parents.includes(p.id) )) as p}<option
-                      value={p.id}
-                    >
-                      {full(p)}
-                    </option>{/each}
-                </select>
-              </label>
-            {/if}{/if}
-          <div class="pair">
-            <label>
-              Имя и отчество<input bind:value={draft.name} />
-            </label><label>Фамилия<input bind:value={draft.last} /></label>
-          </div>
-          <label>Девичья фамилия<input bind:value={draft.maiden} /></label>
-          <div class="pair">
-            <label>
-              Пол<select bind:value={draft.sex}>
-                <option value="U">Не указан</option><option value="M">
-                  Мужской
-                </option><option value="F">Женский</option>
-              </select>
-            </label><label>
-              Место рождения<input bind:value={draft.place} />
-            </label>
-          </div>
-          <div class="pair">
-            <label>
-              Дата рождения<input
-                placeholder="1991 или 5 MAR 1991"
-                bind:value={draft.born}
-              />
-            </label><label>
-              Дата смерти<input
-                placeholder="Если известна"
-                disabled={draft.died === "Y"}
-                value={draft.died === "Y" ? "" : draft.died}
-                oninput={(e) => (draft.died = e.currentTarget.value)}
-              />
-            </label>
-          </div>
-          {#if !draft.died || draft.died === "Y"}<label class="unknown">
-              <input
-                type="checkbox"
-                checked={draft.died === "Y"}
-                onchange={(e) =>
-                  (draft.died = e.currentTarget.checked ? "Y" : "")}
-              />Человек умер, дата неизвестна
-            </label>{/if}
-          <label> Занятие<input bind:value={draft.job} /></label><label>
-            Факты и заметки<textarea bind:value={draft.note}></textarea>
-          </label>
-          <label>
-            <span class="upload">
-              <Paperclip />Прикрепить фотографии и документы
-            </span><input
-              hidden
-              type="file"
-              multiple
-              onchange={(e) => {
-                attach(e.currentTarget.files);
-                e.currentTarget.value = "";
-              }}
-            />
-          </label>
-          {#each draft.files as f, i}<div class="row">
-              {#if photo(f)}<img
-                  class="avatar"
-                  alt=""
-                  src={url(f)}
-                />{/if}{f.name}
-              {#if photo(f) && f !== draft.files.find(photo)}<button
-                  type="button"
-                  onclick={() =>
-                    (draft.files = [f, ...draft.files.filter((a) => a !== f)])}
-                >
-                  На аватар
-                </button>{/if}
-              <button
-                type="button"
-                title="Убрать"
-                onclick={() =>
-                  (draft.files = draft.files.filter((_, j) => j !== i))}
-              >
-                <X />
-              </button>
-            </div>{/each}
-          <button class="primary">Сохранить</button>
-        </form>
-      {:else if panel === "Фотографии" || panel === "Документы"}
-        <div class="gallery">
-          {#each media.filter((m) => photo(m.file) === (panel === "Фотографии")) as m}
-            <div>
-              <button
-                onclick={() =>
-                  photo(m.file)
-                    ? (preview = m.file)
-                    : download(m.file).catch(fail)}
-              >
-                {#if photo(m.file)}<img
-                    src={url(m.file)}
-                    alt={m.file.name}
-                  />{:else}<FileText />{m.file.name}{/if}
-              </button><button onclick={() => open(m.p)}>{full(m.p)}</button>
-            </div>
-          {:else}<p>
-              Вложений пока нет. Добавьте файлы в карточке человека.
-            </p>{/each}
-        </div>
-      {:else if panel === "Удалить человека?"}
-        <p>
-          Будут удалены {current ? full(current) : ""}, все связи этого человека
-          и его файлы.
-        </p>
-        <button class="primary" onclick={remove}>Удалить</button>
-      {:else if panel === "Заменить дерево?"}
-        <p>{pending.title} · {pending.people.length} чел.</p>
-        <p>
-          Текущее дерево будет заменено. Из GEDCOM загружаются основные данные,
-          семьи и заметки. Вложения восстанавливаются только из ZIP Treeborn.
-        </p>
-        <button class="border" onclick={() => output(true)}>
-          Сначала сохранить текущее в ZIP
-        </button>
-        <button
-          class="primary"
-          onclick={() => {
-            release();
-            tree = pending;
-            selected = root?.id || "";
-            close();
-            center();
-            persist();
-          }}
-        >
-          Заменить дерево
-        </button>
-      {:else}
-        <form
-          onsubmit={preventDefault(() => {
-            if (panel === "Новое дерево") {
-              release();
-              tree = { title, people: [], families: [] };
-              selected = "";
-              center();
-            } else tree.title = title;
-            persist();
-            close();
-          })}
-        >
-          <input placeholder="Название дерева" required bind:value={title} />
-          {#if panel === "Новое дерево"}<p>
-              Новое дерево заменит текущее вместе со всеми вложениями.
-              Предварительно сохраните архив через «Импорт и экспорт».
-            </p>{/if}
-          <button class="primary">
-            {panel === "Новое дерево" ? "Заменить дерево" : "Сохранить"}
-          </button>
-        </form>
-      {/if}
-    </article>
+          </form>
+        {/if}
+      </article>
+    {/if}
   </div>
 {/if}
 {#if preview}<div class="overlay">

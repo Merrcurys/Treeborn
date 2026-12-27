@@ -35,15 +35,56 @@ try {
   await count(14);
   assert.equal(await card.locator("em").innerText(), "Отец");
   await card.click();
+  const profile = page.locator("article.sheet");
+  const section = (name) =>
+    profile.getByRole("button", { name, exact: true }).click();
+  await section("Семья");
+  assert.ok(await profile.locator(".relative").count());
+  await profile.locator(".relative").first().click();
+  assert.ok(await profile.locator(".timeline").isVisible());
+  await page.keyboard.press("Escape");
+  await page.getByTitle("Тёмная тема").first().click();
+  await card.click();
+  await section("Изменить");
+  await page.setViewportSize({ width: 390, height: 700 });
+  for (const name of [
+    "Семья",
+    "Источники",
+    "Файлы",
+    "Заметки",
+    "События",
+    "Обзор",
+  ]) {
+    await section(name);
+    assert.ok(
+      await profile
+        .locator(".body")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      name,
+    );
+    assert.ok(
+      await profile.getByRole("button", { name: "Сохранить" }).isVisible(),
+    );
+  }
+  await section("Отмена");
+  await page.setViewportSize({ width: 1366, height: 840 });
   await click("Считать родство от этого человека");
+  await page.getByTitle("Светлая тема").first().click();
   assert.equal(await card.locator("em").innerText(), "Я");
   await page.locator(".selected .add").click();
-  await page.getByLabel("Имя и отчество").fill("Тест");
+  await page.getByLabel("Имя", { exact: true }).fill("Тест");
+  await page.getByLabel("Отчество", { exact: true }).fill("Тестович");
+  await click("Файлы");
   await page.locator("article input[type=file]").setInputFiles({
     name: "doc.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("test"),
   });
+  await click("Обзор");
+  assert.equal(
+    await page.getByLabel("Отчество", { exact: true }).inputValue(),
+    "Тестович",
+  );
   await page.getByLabel("Человек умер, дата неизвестна").check();
   await click("Сохранить");
   await count(15);

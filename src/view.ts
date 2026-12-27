@@ -1,9 +1,10 @@
-import type { Tree, Person } from "./tree";
+import { localDate, lifeDates } from "./dates";
+import { givenName, splitGiven, type Tree, type Person } from "./tree";
 export const defaults = {
   scope: "all",
   lineColor: "mono",
   patronymic: true,
-  maiden: false,
+  maiden: true,
   ribbon: true,
   relations: true,
   horizontal: false,
@@ -52,23 +53,21 @@ export function filterTree(t: Tree, ids: Set<string>): Tree {
 }
 export function displayName(p: Person, show: boolean) {
   return show
-    ? p.name
-    : p.name.replace(
-        /\s+\S+(?:вич|вна|ична|инична|ич|овна|евна|оглы|кызы)$/iu,
-        "",
-      );
+    ? givenName(p)
+    : p.patronymic === undefined
+      ? splitGiven(p.name).name
+      : p.name;
 }
-function date(d: string) {
-  if (d === "Y") return "?";
-  return d.replace(/^(\d{1,2}) ([A-Z]{3}) (\d{4})$/, (s, day, m, y) => {
-    const month =
-      "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ").indexOf(m) +
-      1;
-    return month
-      ? day.padStart(2, "0") + "." + String(month).padStart(2, "0") + "." + y
-      : s;
-  });
+export function maidenLine(p: Person) {
+  const maiden = p.maiden?.trim();
+  return maiden && maiden !== p.last.trim() ? "(" + maiden + ")" : "";
 }
 export function life(p: Person) {
-  return p.died ? (date(p.born) || "?") + " – " + date(p.died) : date(p.born);
+  return lifeDates(
+    localDate(p.born, p.birthText),
+    localDate(p.died, p.deathText),
+  );
+}
+export function cardDates(p: Person, setting: string) {
+  return setting === "all" || (setting === "dead" && p.died) ? life(p) : "";
 }
