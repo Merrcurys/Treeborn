@@ -42,14 +42,7 @@ try {
   );
   await click("Карта");
   await page.locator(".family-pin").first().waitFor();
-  console.log(
-    "Events",
-    await page.locator(".place").count(),
-    "markers",
-    await page.locator(".family-pin").count(),
-    "located",
-    await page.locator(".panel .row small").first().textContent(),
-  );
+  if (!file) assert.equal(await page.locator(".family-pin").count(), 2);
   assert.equal(await page.locator(".place").count(), expected);
   for (const year of [1800, 1900]) {
     const response = page.waitForResponse((r) =>

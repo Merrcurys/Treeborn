@@ -1,3 +1,4 @@
+import { connections } from "./events";
 import { localDate, lifeDates } from "./dates";
 import { givenName, splitGiven, type Tree, type Person } from "./tree";
 export const defaults = {
@@ -14,27 +15,53 @@ export const defaults = {
   dots: false,
   reverse: false,
 };
-export function lineages(t: Tree, root: string) {
-  const direct = new Set([root]);
-  for (const up of [true, false]) {
-    const seen = new Set([root]);
-    const adjacent = new Map<string, string[]>();
-    for (const f of t.families)
-      for (const id of up ? f.children : f.parents) {
-        if (!adjacent.has(id)) adjacent.set(id, []);
-        adjacent.get(id)!.push(...(up ? f.parents : f.children));
+// Для сокращённого вида идём от предков вниз, а затем добавляем
+// супругов ровно один раз. Через супругов к их родителям не переходим.
+export function branchView(
+  tree: Tree,
+  root: string,
+  scope: string,
+  expanded: string[],
+) {
+  const hidden = new Set<string>();
+  if (scope === "all" || !root) return { visible: tree, hidden };
+
+  const { ancestors, descendants, blood } = connections(tree, root);
+  const direct = new Set([root, ...ancestors.keys(), ...descendants.keys()]);
+  const base = scope === "compact" ? new Set(blood.keys()) : new Set(direct);
+  const neighbors = new Map(tree.people.map((p) => [p.id, new Set<string>()]));
+  for (const { parents, children } of tree.families) {
+    if (scope === "compact" && parents.some((id) => blood.has(id)))
+      for (const id of parents) base.add(id);
+    if (scope === "children" && parents.some((id) => direct.has(id)))
+      for (const id of children) base.add(id);
+    for (const parent of parents) {
+      for (const other of [...parents, ...children]) {
+        if (parent === other || !neighbors.has(other) || !neighbors.has(parent))
+          continue;
+        neighbors.get(parent)!.add(other);
+        neighbors.get(other)!.add(parent);
       }
-    for (const id of seen)
-      for (const other of adjacent.get(id) ?? []) {
-        seen.add(other);
-        direct.add(other);
-      }
+    }
   }
-  const children = new Set(direct);
-  for (const f of t.families)
-    if (f.parents.some((id) => direct.has(id)))
-      for (const id of f.children) children.add(id);
-  return { direct, children };
+
+  // Останавливаемся на уже видимых карточках, чтобы раскрытие одной
+  // ветки не затрагивало соседние ветви через общего родственника.
+  const visible = new Set(base);
+  const queue = new Set(expanded.filter((id) => base.has(id)));
+  for (const id of queue)
+    for (const next of neighbors.get(id) ?? [])
+      if (!visible.has(next)) {
+        visible.add(next);
+        queue.add(next);
+      }
+  for (const id of visible)
+    for (const next of neighbors.get(id) ?? [])
+      if (!visible.has(next)) {
+        hidden.add(id);
+        break;
+      }
+  return { visible: filterTree(tree, visible), hidden };
 }
 export function filterTree(t: Tree, ids: Set<string>): Tree {
   const keep = (id: string) => ids.has(id);

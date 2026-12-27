@@ -74,7 +74,7 @@ export function layout(
   for (const p of t.people) {
     const key = find(p.id);
     if (!parts.has(key))
-      parts.set(key, { people: [], families: [], title: "" });
+      parts.set(key, { people: [], families: [], title: "", root: t.root });
     parts.get(key)!.people.push(p);
   }
   for (const f of t.families)
@@ -150,6 +150,21 @@ function component(t: Tree, reverse: boolean, colors: Map<string, string>) {
       for (const other of f.parents)
         if (other !== p && !e.mates.includes(other)) e.mates.push(other);
     }
+  // Опорный союз ведёт к выбранному человеку. Порядок записей о браках
+  // не определяет, какая семья должна оказаться в центре.
+  const root = byId.get(t.root ?? "") ?? nodes[0];
+  const ancestors = new Map<Node, number>();
+  if (root) ancestors.set(root, 0);
+  for (const [child, depth] of ancestors)
+    for (const parent of edges.get(child)!.up)
+      if (!ancestors.has(parent)) ancestors.set(parent, depth + 1);
+  const unions = new Map<Node, typeof families>();
+  // Учитываем каждый союз один раз, включая семьи с одним родителем.
+  for (const f of families) {
+    const first = f.parents[0];
+    if (!unions.has(first)) unions.set(first, []);
+    unions.get(first)!.push(f);
+  }
   const levels = new Map<Node, number>();
   const rows = new Map<number, Group[]>();
   for (const start of nodes) {
@@ -170,7 +185,46 @@ function component(t: Tree, reverse: boolean, colors: Map<string, string>) {
           }
     }
   }
-  // Keep each connected set of partners together, starting from an outer partner.
+  // Внешние супруги и их следующие браки остаются на стороне своего родителя.
+  const primary = new Map<Group, Node[]>();
+  function orderPartners(members: Node[]) {
+    const candidates = members.flatMap((p) =>
+      (unions.get(p) ?? []).filter(
+        (f) =>
+          f.parents.length === 2 && levels.get(p) === levels.get(f.parents[1]),
+      ),
+    );
+    const depth = (f: (typeof families)[number]) =>
+      f.children.reduce(
+        (min, c) => Math.min(min, ancestors.get(c) ?? Infinity),
+        Infinity,
+      );
+    const degree = (f: (typeof families)[number]) =>
+      f.parents.reduce((sum, p) => sum + edges.get(p)!.mates.length, 0);
+    const main = candidates.sort(
+      (a, b) =>
+        depth(a) - depth(b) ||
+        degree(b) - degree(a) ||
+        b.children.length - a.children.length,
+    )[0];
+    if (!main || members.length <= 2) {
+      members.sort((a, b) => side(a) - side(b));
+      return main && Number.isFinite(depth(main)) ? main.parents : undefined;
+    }
+    const [left, right] = main.parents;
+    const rank = new Map<Node, number>([
+      [left, -1],
+      [right, 1],
+    ]);
+    for (const [p, pos] of rank)
+      for (const mate of edges.get(p)!.mates)
+        if (!rank.has(mate) && levels.get(mate) === levels.get(p))
+          rank.set(mate, pos + Math.sign(pos));
+    members.sort(
+      (a, b) => rank.get(a)! - rank.get(b)! || a.p.id.localeCompare(b.p.id),
+    );
+    return main.parents;
+  }
   const taken = new Set<Node>();
   for (const start of [...nodes].sort(
     (a, b) => edges.get(a)!.mates.length - edges.get(b)!.mates.length,
@@ -185,13 +239,15 @@ function component(t: Tree, reverse: boolean, colors: Map<string, string>) {
           members.push(mate);
           taken.add(mate);
         }
-    members.sort((a, b) => side(a) - side(b));
+    const pair = orderPartners(members);
     if (!rows.has(level)) rows.set(level, []);
-    rows.get(level)!.push({
+    const group = {
       nodes: members,
       half: (size + (members.length - 1) * pairStep) / 2,
       center: 0,
-    });
+    };
+    if (pair) primary.set(group, pair);
+    rows.get(level)!.push(group);
   }
   const layers = [...rows.keys()]
     .sort((a, b) => a - b)
@@ -259,26 +315,42 @@ function component(t: Tree, reverse: boolean, colors: Map<string, string>) {
     }
   const splits: { center: Group; branches: Map<Group, number> }[] = [];
   for (const g of layers.flat()) {
+    const pair = primary.get(g);
+    const center = pair ? mean(pair.map((p) => p.offset)) : 0;
     const anchors = g.nodes.filter((n) => edges.get(n)!.up.length);
-    if (anchors.length < 2) continue;
+    if (anchors.length < 2 && !pair) continue;
     const branches = new Map<Group, number>();
-    for (const n of anchors) {
-      const branch = new Set(
-        edges.get(n)!.up.map((parent) => owner.get(parent)!),
-      );
+    function mark(neighbors: Node[], position: number) {
+      const branch = new Set(neighbors.map((n) => owner.get(n)!));
       branch.delete(g);
       for (const near of branch)
         for (const next of adjacent.get(near)!)
           if (next !== g) branch.add(next);
-      for (const item of branch)
-        branches.set(item, branches.has(item) ? NaN : n.offset);
+      for (const item of branch) {
+        const previous = branches.get(item);
+        branches.set(
+          item,
+          previous === undefined || previous === position ? position : NaN,
+        );
+      }
     }
+    // В следующем поколении двоюродные родственники идут дальше от
+    // центра, чем дети родителей от всех их браков.
+    for (const n of anchors) {
+      const pos = n.offset - center;
+      mark(edges.get(n)!.up, pos + Math.sign(pos) * g.half * 2);
+    }
+    // Дети от других браков и их потомки следуют за своим союзом,
+    // даже если второй родитель скрыт фильтром вида дерева.
+    if (pair)
+      for (const p of g.nodes)
+        for (const f of unions.get(p) ?? [])
+          mark(f.children, mean(f.parents.map((n) => n.offset)) - center);
     for (const [item, pos] of branches)
       if (!Number.isFinite(pos)) branches.delete(item);
     if (branches.size) splits.push({ center: g, branches });
   }
   function separate() {
-    for (const g of layers.flat()) g.nodes.sort((a, b) => side(a) - side(b));
     for (const { center, branches } of splits)
       for (const row of layers) {
         const chosen = row.filter((g) => g === center || branches.has(g));
@@ -301,7 +373,8 @@ function component(t: Tree, reverse: boolean, colors: Map<string, string>) {
       g.nodes = list.slice();
       offsets(g);
     }
-    if (attempt || count === 1) orderBranches(layers, families, attempt + 1);
+    if (attempt || count === 1)
+      orderBranches(layers, families, attempt + 1, side);
     separate();
     const candidate = route();
     const score =
@@ -578,6 +651,7 @@ function orderBranches(
   layers: Group[][],
   families: { parents: Node[]; children: Node[] }[],
   trial: number,
+  side: (node: Node) => number,
 ) {
   const groups = layers.flat();
   const owner = new Map<Node, number>();
@@ -641,8 +715,7 @@ function orderBranches(
     const b = row[j];
     if (
       i === j &&
-      (a.nodes.length === 1 ||
-        a.nodes.some((n) => n.p.sex !== a.nodes[0].p.sex))
+      (a.nodes.length !== 2 || side(a.nodes[0]) !== side(a.nodes[1]))
     )
       continue;
     const m = owner.get(a.nodes[0])!,

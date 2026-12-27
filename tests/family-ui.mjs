@@ -16,13 +16,11 @@ try {
   await p.locator(".person").first().waitFor();
   const input =
     "0 @I1@ INDI\n1 NAME Олег /Осенний/\n1 SEX M\n0 @I2@ INDI\n1 SEX F\n0 @I3@ INDI\n1 NAME Марк /Осенний/\n1 SEX M\n0 @I4@ INDI\n1 NAME Матвей /Осенний/\n1 SEX M\n0 @F@ FAM\n1 WIFE @I2@\n1 HUSB @I1@\n1 CHIL @I3@\n1 CHIL @I4@\n0 TRLR";
-  await p
-    .locator("input[hidden]")
-    .setInputFiles({
-      name: "test.ged",
-      buffer: Buffer.from(input),
-      mimeType: "application/octet-stream",
-    });
+  await p.locator("input[hidden]").setInputFiles({
+    name: "test.ged",
+    buffer: Buffer.from(input),
+    mimeType: "application/octet-stream",
+  });
   await click("Заменить дерево");
   const anonymous = p.locator(".person.anonymous");
   await anonymous.waitFor();
@@ -84,6 +82,97 @@ try {
   await click("Сохранить");
   await p.locator(".person").filter({ hasText: "Ирина" }).waitFor();
   assert.equal(await anonymous.count(), 1);
+  // Два прежних брака, у каждого супруга своя родительская ветвь.
+  const secondMarriage = `0 HEAD
+1 GEDC
+2 VERS 7.0
+0 @I1@ INDI
+1 NAME Роман
+1 SEX M
+0 @I2@ INDI
+1 NAME Виктор
+1 SEX M
+0 @I3@ INDI
+1 NAME Дарья
+1 SEX F
+0 @I4@ INDI
+1 NAME Максим
+1 SEX M
+0 @I5@ INDI
+1 NAME Лидия
+1 SEX F
+0 @I6@ INDI
+1 NAME Инна
+0 @I7@ INDI
+1 NAME Марина
+0 @I8@ INDI
+1 NAME Игнат
+0 @I9@ INDI
+1 NAME Борис
+0 @F1@ FAM
+1 HUSB @I2@
+1 WIFE @I3@
+1 CHIL @I1@
+0 @F2@ FAM
+1 HUSB @I4@
+1 WIFE @I3@
+1 CHIL @I6@
+0 @F3@ FAM
+1 HUSB @I2@
+1 WIFE @I5@
+1 CHIL @I7@
+0 @F4@ FAM
+1 HUSB @I8@
+1 CHIL @I4@
+0 @F5@ FAM
+1 HUSB @I9@
+1 CHIL @I5@
+0 TRLR`;
+  await p.locator("input[hidden]").setInputFiles({
+    name: "branches.ged",
+    buffer: Buffer.from(secondMarriage),
+    mimeType: "application/octet-stream",
+  });
+  await click("Заменить дерево");
+  const card = (name) => p.locator(".node").filter({ hasText: name });
+  const branch = (name) => card(name).locator(".branch-toggle");
+  await card("Роман").waitFor();
+  const scope = async (mode) => {
+    await click("Вид дерева");
+    await p.getByLabel("Отображение").selectOption(mode);
+    await p.keyboard.press("Escape");
+  };
+  await scope("compact");
+  assert.equal(await p.locator(".person").count(), 7);
+  assert.equal(await p.locator(".branch-toggle").count(), 2);
+  const position = await card("Максим").boundingBox();
+  await branch("Максим").click();
+  await p.getByRole("button", { name: "Развернуть", exact: true }).click();
+  await card("Игнат").waitFor();
+  assert.equal(await card("Борис").count(), 0);
+  assert.equal(await card("Роман").locator("em").innerText(), "Я");
+  const after = await card("Максим").boundingBox();
+  assert.ok(
+    Math.abs(position.x - after.x) < 2 && Math.abs(position.y - after.y) < 2,
+  );
+  await branch("Максим").click();
+  assert.equal(await card("Игнат").count(), 0);
+  await branch("Максим").click();
+  await p.getByRole("button", { name: "Открыть", exact: true }).click();
+  assert.equal(await card("Максим").locator("em").innerText(), "Я");
+  await card("Игнат").waitFor();
+  await p.reload();
+  await card("Максим").waitFor();
+  assert.equal(await card("Максим").locator("em").innerText(), "Я");
+  for (const mode of ["direct", "children"]) {
+    await scope(mode);
+    await branch("Максим").waitFor();
+    assert.equal(await card("Дарья").count(), 0);
+  }
+  await scope("all");
+  assert.equal(await p.locator(".person").count(), 9);
+  assert.equal(await p.locator(".branch-toggle").count(), 0);
+  console.log("Сокращённый вид, раскрытие и смена корня проверены");
   assert.deepEqual(errors, []);
   console.log("Пунктирные карточки, линии, прокрутка и списки проверены");
 } finally {

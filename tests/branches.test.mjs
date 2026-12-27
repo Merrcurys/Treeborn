@@ -136,3 +136,84 @@ assert.deepEqual(
   ["child"],
 );
 console.log("Отец слева, мать справа, отдельные пути детей");
+
+const remarried = {
+  root: "me",
+  people: ["father", "otherHusband", "me", "son", "grandpa", "unrelated"]
+    .map((id) => person(id))
+    .concat(
+      ["mother", "otherWife", "left", "right", "grandma"].map((id) =>
+        person(id, "F"),
+      ),
+    ),
+  families: [
+    family(["otherWife", "father"], ["left"]),
+    family(["mother", "otherHusband"], ["right"]),
+    family(["mother", "father"], ["me"]),
+    family(["grandma", "grandpa"], ["father"]),
+    family(["me"], ["son"]),
+  ],
+};
+for (let run = 0; run < 12; run++) {
+  remarried.people.push(remarried.people.shift());
+  remarried.families.reverse();
+  for (const f of remarried.families) f.parents.reverse();
+  for (const root of ["me", "son", "left", "right"]) {
+    const graph = layout({ ...remarried, root }, run % 2 === 0);
+    const x = (id) => graph.nodes.find((n) => n.p.id === id).x;
+    const order = (...ids) => {
+      for (let i = 1; i < ids.length; i++)
+        assert.ok(
+          x(ids[i]) - x(ids[i - 1]) >= 190,
+          root + " / " + ids.join(" "),
+        );
+    };
+    if (root === "left" || root === "right") {
+      order("otherHusband", "mother", "father", "otherWife");
+      order("right", "me", "left");
+    } else {
+      order("otherWife", "father", "mother", "otherHusband");
+      order("left", "me", "right");
+      for (const [a, b, child] of [
+        ["otherWife", "father", "left"],
+        ["father", "mother", "me"],
+        ["mother", "otherHusband", "right"],
+      ]) {
+        assert.ok(Math.abs((x(a) + x(b)) / 2 - x(child)) < 0.001);
+        assert.ok(graph.hearts.some((h) => Math.abs(h.x - x(child)) < 0.001));
+      }
+    }
+  }
+}
+console.log("Другие браки и дети по сторонам выбранной семьи");
+
+// Фильтр «Прямые родственники и их дети» скрывает других супругов.
+const hidden = new Set(["otherWife", "otherHusband"]);
+const filtered = layout({
+  ...remarried,
+  people: remarried.people.filter((p) => !hidden.has(p.id)),
+  families: remarried.families.map((f) =>
+    family(
+      f.parents.filter((id) => !hidden.has(id)),
+      f.children,
+    ),
+  ),
+});
+const childX = (id) => filtered.nodes.find((n) => n.p.id === id).x;
+assert.ok(childX("left") < childX("me") && childX("me") < childX("right"));
+
+// Бывшие супруги без детей тоже должны оставаться на своей стороне.
+const extra = layout({
+  ...remarried,
+  people: [...remarried.people, person("wife2", "F"), person("husband2")],
+  families: [
+    family(["father", "wife2"], []),
+    ...remarried.families,
+    family(["mother", "husband2"], []),
+  ],
+});
+const partnerX = (id) => extra.nodes.find((n) => n.p.id === id).x;
+for (const wife of ["wife2", "otherWife"])
+  assert.ok(partnerX(wife) < partnerX("father"));
+for (const husband of ["husband2", "otherHusband"])
+  assert.ok(partnerX(husband) > partnerX("mother"));

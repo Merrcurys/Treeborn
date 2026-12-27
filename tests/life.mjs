@@ -55,7 +55,6 @@ try {
     const bytes = await save("Дерево в " + format);
     assert.equal(bytes[0], format === "PNG" ? 137 : 255);
     assert.ok(bytes.length > 10000);
-    console.log(format, bytes.length);
   }
   const input = Buffer.from(
     "0 HEAD\n1 GEDC\n2 VERS 7.0\n0 @I1@ INDI\n1 NAME Иван Павлович /Примеров/\n1 SEX X\n1 RESI\n2 DATE FROM 1979\n1 EDUC Школа\n2 DATE BET 1950 AND 1959\n1 BIRT\n2 DATE 15 MAR 1991\n2 NOTE Test\n1 DEAT\n2 DATE 10 MAR 1990\n1 NOTE Hello\n1 SNOTE @N1@\n0 @N1@ SNOTE Shared\n1 TRAN Translation\n2 LANG en\n0 @S1@ SOUR\n1 TITL Архив\n0 TRLR",

@@ -1112,3 +1112,50 @@ select:open,
     outline: none;
   }
 }
+
+.node .branch-toggle {
+  position: absolute;
+  top: -9px;
+  right: -9px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  color: white;
+  background: var(--green);
+  box-shadow: 0 2px 6px #152e2333;
+}
+.node .branch-toggle.unfolded {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.node .branch-toggle:hover,
+.node .branch-toggle:focus-visible {
+  background: var(--accent);
+  color: var(--surface);
+}
+.branch-actions {
+  display: grid;
+  gap: 10px;
+}
+.branch-actions button {
+  text-align: left;
+  justify-content: flex-start;
+  background: var(--surface);
+  padding: 14px;
+  gap: 14px;
+}
+.branch-actions button:hover {
+  background: var(--tint);
+}
+.branch-actions svg {
+  color: var(--accent);
+  width: 23px;
+  height: 23px;
+}
+.branch-actions small {
+  margin-top: 3px;
+  font-weight: 500;
+}

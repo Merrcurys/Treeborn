@@ -69,8 +69,7 @@
   import Backdrop from "../Backdrop.svelte";
   import {
     defaults,
-    lineages,
-    filterTree,
+    branchView,
     life,
     displayName,
     cardDates,
@@ -98,6 +97,7 @@
   import { get, set, setMany } from "idb-keyval";
   import {
     Network,
+    GitFork,
     UsersRound,
     Images,
     Files,
@@ -188,6 +188,7 @@
     placeholders.get(p.id)?.replace("\n", " ") ?? full(p);
   let labels = $derived(kinship(tree, root?.id || ""));
   function anchor(id: string) {
+    expanded = [];
     tree.root = id;
     selected = id;
     center();
@@ -200,15 +201,25 @@
       ? ""
       : role || "";
   }
-  let groups = $derived(lineages(tree, root?.id || ""));
-  let visible = $derived(
-    view.scope === "all"
-      ? tree
-      : filterTree(
-          tree,
-          view.scope === "direct" ? groups.direct : groups.children,
-        ),
-  );
+  let expanded = $state<string[]>([]);
+  let branches = $derived(branchView(tree, root?.id || "", view.scope, expanded));
+  let visible = $derived(branches.visible);
+
+  function toggleBranch(id: string) {
+    const before = graph.nodes.find((n) => n.p.id === id);
+    const previousScale = scale;
+    expanded = expanded.includes(id)
+      ? expanded.filter((key) => key !== id)
+      : [...expanded, id];
+    const after = graph.nodes.find((n) => n.p.id === id);
+    // При перестроении оставляем на месте карточку, с которой начали.
+    if (before && after) {
+      z = previousScale / fit;
+      x += (before.x - after.x) * sx * previousScale;
+      y += (before.y - after.y) * sy * previousScale;
+    }
+    close();
+  }
   let colors = $derived.by(() => {
     const result = new Map<string, string>();
     if (view.lineColor === "mono") return result;
@@ -361,7 +372,10 @@
     page = "Дерево";
     close();
     selected = id;
-    if (!visible.people.some((p) => p.id === id)) view.scope = "all";
+    if (!visible.people.some((p) => p.id === id)) {
+      expanded = [];
+      view.scope = "all";
+    }
     const n = graph.nodes.find((n) => n.p.id === id);
     if (n) {
       z = 1 / fit;
@@ -461,7 +475,11 @@
       .filter(
         (f) => f.parents.length > 1 || (f.parents.length && f.children.length),
       );
-    if (tree.root === selected) tree.root = tree.people[0]?.id;
+    expanded = expanded.filter((id) => id !== selected);
+    if (tree.root === selected) {
+      expanded = [];
+      tree.root = tree.people[0]?.id;
+    }
     selected = root?.id || "";
     close();
     center();
@@ -516,6 +534,7 @@
       ]);
       hasBackup = true;
       release();
+      expanded = [];
       tree = snapshot;
       selected = tree.root || tree.people[0]?.id || "";
       close();
@@ -786,6 +805,23 @@
                   </i>{/if}
                 {#if dates}<small>{dates}</small>{/if}
               </button>
+              {#if branches.hidden.has(p.id) || expanded.includes(p.id)}
+                {const unfolded = $derived(expanded.includes(p.id))}
+                <button
+                  class={["branch-toggle", { unfolded }]}
+                  aria-expanded={unfolded}
+                  title={(unfolded ? "Свернуть ветвь" : "Скрытая ветвь") + " · " + personTitle(p)}
+                  onclick={() => {
+                    if (unfolded) toggleBranch(p.id);
+                    else {
+                      selected = p.id;
+                      show("Скрытая ветвь");
+                    }
+                  }}
+                >
+                  {#if unfolded}<Minus />{:else}<GitFork />{/if}
+                </button>
+              {/if}
               <button
                 class="add"
                 title="Добавить родственника"
@@ -844,14 +880,25 @@
           </select>
         </label>{/if}
       <label>
-        Отображение<select bind:value={view.scope} onchange={center}>
-          <option value="all">Все родственники</option><option value="direct">
+        Отображение<select bind:value={view.scope} onchange={() => {
+          expanded = [];
+          center();
+        }}>
+          <option value="all">Все родственники</option>
+          <option value="compact">Все родственники · сокращённо</option>
+          <option value="direct">
             Только прямые родственники
           </option><option value="children">
             Прямые родственники и их дети
           </option>
         </select>
       </label>
+      {#if view.scope === "compact"}
+        <small>Кровные родственники и их супруги. Нажмите на значок ветви, чтобы увидеть родню супруга.</small>
+      {/if}
+      {#if expanded.length}
+        <button onclick={() => { expanded = []; center(); }}>Свернуть раскрытые ветви</button>
+      {/if}
       <h4>Визуальное оформление</h4>
       {#each switches as [key, title]}
         <label class="toggle">
@@ -985,7 +1032,17 @@
           <h2>{panel}</h2>
           <button title="Закрыть" onclick={close}><X /></button>
         </div>
-        {#if panel === "Поиск" || panel === "Люди"}
+        {#if panel === "Скрытая ветвь" && current}
+          <h3>{personTitle(current)}</h3>
+          <div class="branch-actions">
+            <button class="border" aria-label="Развернуть" onclick={() => toggleBranch(selected)}>
+              <GitFork /><span>Развернуть<small>Показать ветвь на этом дереве</small></span>
+            </button>
+            <button class="border" aria-label="Открыть" onclick={() => anchor(selected)}>
+              <Focus /><span>Открыть<small>Построить дерево от этого человека</small></span>
+            </button>
+          </div>
+        {:else if panel === "Поиск" || panel === "Люди"}
           <input placeholder="Введите имя или фамилию" bind:value={query} />
           {#each matches as p}<div class="row">
               <button onclick={() => open(p)}>

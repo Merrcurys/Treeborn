@@ -328,7 +328,7 @@ try {
           assert.deepEqual(await f.arrayBuffer(), await r.arrayBuffer());
         }
     }
-    console.log("GEDCOM 5.5.1 / 7.0, ZIP, SQLite OK", expected);
+    console.log("Проверены GEDCOM 5.5.1 и 7.0, ZIP и SQLite");
   }
   await check(t);
   if (process.argv[2]) {
@@ -344,7 +344,6 @@ try {
         JSON.stringify(n) !==
         JSON.stringify(materialized.find((x) => x.id === n.id)),
     );
-    console.log("Changed original records", changes.length);
     assert.equal(changes.length, 0);
     await check(tree);
   }

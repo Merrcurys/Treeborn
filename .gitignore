@@ -16,6 +16,8 @@ vite.config.*.timestamp-*
 *.msi
 *.dmg
 *.AppImage
+*.deb
+*.rpm
 *.apk
 *.aab
 
