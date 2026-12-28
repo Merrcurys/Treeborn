@@ -433,6 +433,7 @@ try {
   const [one, two] = shared.people;
   const item = one.files[0];
   const ids = [one.id, two.id];
+  item.note = "Семейный архив";
   applyFile(shared, { item, ids });
   one.portrait = { id: item.id, x: 0.1, y: 0.4, zoom: 2 };
   two.portrait = { id: item.id, x: 0.8, y: 0.6, zoom: 3 };

@@ -1,4 +1,12 @@
-import { get, getMany, keys, set, setMany } from "idb-keyval";
+import {
+  createStore,
+  promisifyRequest,
+  get,
+  getMany,
+  keys,
+  set,
+  setMany,
+} from "idb-keyval";
 import { upgradeFiles } from "./media";
 import { demo, type Tree } from "./tree";
 
@@ -55,6 +63,39 @@ async function readTree(id: string): Promise<OpenTree> {
 export async function switchTree(id: string) {
   const next = await readTree(id);
   await set(activeKey, id);
+  return next;
+}
+
+// Та же база, что у idb-keyval. Удаление и смена активного дерева атомарны.
+const libraryStore = createStore("keyval-store", "keyval");
+export async function deleteTree(
+  id: string,
+  nextId?: string,
+): Promise<OpenTree> {
+  if (id === nextId || (id !== original && !id.startsWith("treeborn:")))
+    throw Error("Неверное дерево для удаления");
+  const next: OpenTree = nextId
+    ? await readTree(nextId)
+    : {
+        id: "treeborn:" + crypto.randomUUID(),
+        tree: { title: "Моё дерево", people: [], families: [] },
+        hasBackup: false,
+      };
+  await libraryStore("readwrite", (store) => {
+    if (!nextId) {
+      store.put(next.tree, next.id);
+      store.put(treeInfo(next.id, next.tree), infoPrefix + next.id);
+    }
+    store.put(next.id, activeKey);
+    for (const key of [
+      id,
+      infoPrefix + id,
+      id + "-backup",
+      id + "-backup-time",
+    ])
+      store.delete(key);
+    return promisifyRequest(store.transaction);
+  });
   return next;
 }
 

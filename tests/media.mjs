@@ -41,7 +41,7 @@ try {
     name: "example.ged",
     mimeType: "application/octet-stream",
     buffer: Buffer.from(
-      "0 @I1@ INDI\n1 NAME Лев /Тестов/\n0 @I2@ INDI\n1 NAME Вера /Морская/\n0 @I3@ INDI\n1 NAME Роман /Тестов/\n0 TRLR",
+      "0 @I1@ INDI\n1 NAME Лев /Тестов/\n0 @I2@ INDI\n1 NAME Вера /Морская/\n0 @I3@ INDI\n1 NAME Римма /Тестова/\n0 TRLR",
     ),
   });
   await button("Заменить дерево").click();
@@ -91,6 +91,18 @@ try {
   await save();
   assert.equal(await page.locator(".person.portrait").count(), 2);
   await nav("Фотографии");
+  assert.ok(
+    await page
+      .locator(".archive .primary")
+      .first()
+      .evaluate((button) => {
+        const color = getComputedStyle(button.querySelector("svg")).color;
+        return (
+          color === getComputedStyle(button).color &&
+          color !== getComputedStyle(button).backgroundColor
+        );
+      }),
+  );
   const folders = page.locator(".folder");
   assert.equal(await folders.count(), 2);
   await folders.filter({ hasText: "Тестов" }).click();
@@ -98,7 +110,18 @@ try {
   await page.getByText("group.png", { exact: true }).waitFor();
   await button("Все файлы").click();
   assert.equal(await page.locator(".asset").count(), 1);
+  await page.locator(".asset img").first().click();
+  await page.getByLabel("Увеличить изображение").click();
+  assert.ok(
+    await page
+      .locator(".viewport")
+      .evaluate((el) => el.scrollWidth > el.clientWidth * 2),
+  );
+  await page.getByLabel("Уменьшить изображение").click();
+  await page.getByLabel("Закрыть просмотр").click();
   await button("Свойства").click();
+  await dialog.getByLabel("Название файла").fill("Встреча");
+  await dialog.getByLabel("Описание").fill("На даче");
   await dialog.getByLabel("Документ").check();
   await button("Применить", dialog).click();
   assert.equal(await page.locator(".asset").count(), 0);
@@ -120,6 +143,10 @@ try {
   );
   const tree = JSON.parse(strFromU8(zip["tree.json"]));
   assert.equal(tree.inventory.Файлы, 1);
+  for (const person of tree.people.slice(0, 2)) {
+    assert.equal(person.files[0].name, "Встреча.png");
+    assert.equal(person.files[0].note, "На даче");
+  }
   assert.equal(tree.people[0].files[0].id, tree.people[1].files[0].id);
   assert.ok(tree.people[0].portrait.x < 0.5 && tree.people[1].portrait.x > 0.5);
   await nav("Дерево");
@@ -153,7 +180,7 @@ try {
     buffer: Buffer.from("pdf"),
   });
   const search = dialog.getByRole("searchbox");
-  for (const name of ["Лев", "Роман", "Вера"]) {
+  for (const name of ["Лев", "Римма", "Вера"]) {
     await search.fill(name);
     await dialog.getByRole("checkbox").check();
   }

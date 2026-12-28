@@ -162,6 +162,36 @@ try {
   await page.reload();
   await checkTitle("Север (2)");
   await checkArchive("Марк", "two");
+  await open("Дерево");
+  async function removeCurrent() {
+    await heading.click();
+    await click("Удалить дерево");
+    const input = page.getByLabel("Введите слово «Удалить»");
+    const submit = page.getByRole("button", {
+      name: "Удалить дерево",
+      exact: true,
+    });
+    await input.fill("удалить");
+    assert.ok(await submit.isDisabled());
+    await input.fill("Удалить");
+    await submit.click();
+    await input.waitFor({ state: "detached" });
+  }
+  await removeCurrent();
+  await page.reload();
+  await heading.waitFor();
+  await heading.click();
+  assert.equal(await page.locator(".tree-list button").count(), 2);
+  assert.equal(
+    await page.locator(".tree-list").getByText("Север (2)").count(),
+    0,
+  );
+  await page.keyboard.press("Escape");
+  await removeCurrent();
+  await removeCurrent();
+  await page.reload();
+  await checkTitle("Моё дерево");
+  assert.equal(await page.locator(".person").count(), 0);
   assert.deepEqual(errors, []);
   console.log(
     "Проверены старое хранилище, переключение деревьев, изоляция людей, вложений, экспорта и резервных копий",

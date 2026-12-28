@@ -31,7 +31,12 @@ export type RecordNode = {
   dateText?: string;
   id?: string;
 };
-export type Attachment = { id: string; file: File; document: boolean };
+export type Attachment = {
+  id: string;
+  file: File;
+  document: boolean;
+  note?: string;
+};
 // x и y — доли доступного сдвига по соответствующей оси.
 export type Crop = { id: string; x: number; y: number; zoom: number };
 export type Person = {

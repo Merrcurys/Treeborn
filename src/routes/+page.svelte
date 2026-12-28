@@ -99,7 +99,7 @@
   import { kinship } from "../kinship";
   import { onMount } from "svelte";
   import {
-    createTree, openLibrary, readBackup, saveTree, switchTree, treeInfo,
+    createTree, deleteTree, openLibrary, readBackup, saveTree, switchTree, treeInfo,
     type OpenTree, type TreeInfo,
   } from "../library";
   import {
@@ -117,7 +117,7 @@
     Heart,
     ChevronDown,
     X,
-    Download,
+    Trash2,
     FileInput,
     FileOutput,
     FolderOpen,
@@ -141,6 +141,7 @@
     full,
     photo,
     avatarFile,
+    type Attachment,
     type Person,
     type Tree,
   } from "../tree";
@@ -167,7 +168,25 @@
     relation = $state(""),
     partner = $state(""),
     editing = $state(false),
-    preview: File = $state(undefined!);
+    preview: Attachment = $state(undefined!);
+  import PhotoViewer from "../PhotoViewer.svelte";
+  let confirmation = $state("");
+
+  async function removeTree() {
+    if (busy || confirmation !== "Удалить" || panel !== "Удалить дерево?") return;
+    busy = true;
+    try {
+      await saving;
+      const id = activeId;
+      const next = await deleteTree(id, catalog.find((item) => item.id !== id)?.id);
+      catalog = catalog.filter((item) => item.id !== id);
+      activate(next);
+    } catch (e) {
+      fail(e);
+    } finally {
+      busy = false;
+    }
+  }
   let width = $state(1200),
     height = $state(700),
     z = $state(1),
@@ -1033,6 +1052,10 @@
         <FolderPlus />Новое дерево
       </button>
       <button onclick={rename}><Pencil />Переименовать</button>
+      <button class="danger" onclick={() => {
+        confirmation = "";
+        show("Удалить дерево?");
+      }}><Trash2 />Удалить дерево</button>
     {:else}
       <div role="group" aria-labelledby="import-title">
         <h3 id="import-title"><FileInput />Импорт</h3>
@@ -1102,7 +1125,7 @@
           focus={() => focus(selected)}
           anchor={() => anchor(selected)}
           remove={() => show("Удалить человека?")}
-          viewFile={(f) => (photo(f) ? (preview = f) : download(f).catch(fail))}
+          viewFile={(item) => (photo(item.file) ? (preview = item) : download(item.file).catch(fail))}
         />
       {/key}
     {:else}
@@ -1131,6 +1154,18 @@
                 <Focus />
               </button>
             </div>{:else}<p>Никого не найдено</p>{/each}
+        {:else if panel === "Удалить дерево?"}
+          <form onsubmit={preventDefault(removeTree)}>
+            <p>Дерево <strong>«{tree.title || "Моё дерево"}»</strong>, все его карточки, вложения и локальная резервная копия будут удалены без возможности восстановления.</p>
+            {#if catalog.length === 1}<small>Вместо последнего дерева откроется новое пустое дерево.</small>{/if}
+            <label>Введите слово «Удалить»
+              <input autocomplete="off" bind:value={confirmation} />
+            </label>
+            <div class="row">
+              <button type="button" onclick={close} disabled={busy}>Отмена</button>
+              <button class="primary" style="background:#a02e2e;color:white" disabled={busy || confirmation !== "Удалить"}>Удалить дерево</button>
+            </div>
+          </form>
         {:else if panel === "Удалить человека?"}
           <p>
             Будут удалены {current ? personTitle(current) : ""}, все связи этого
@@ -1194,14 +1229,9 @@
       aria-label="Закрыть"
       onclick={() => (preview = undefined!)}
     ></button>
-    <article class="light">
-      <div class="row">
-        <button onclick={() => download(preview).catch(fail)}>
-          <Download />{preview.name}
-        </button><button onclick={() => (preview = undefined!)}><X /></button>
-      </div>
-      <img src={url(preview)} alt="" />
-    </article>
+    <PhotoViewer item={preview} src={url(preview.file)}
+      save={() => download(preview.file).catch(fail)}
+      close={() => (preview = undefined!)} />
   </div>{/if}
 {#if problem}<button class="error" onclick={() => (problem = "")}>
     {problem}<X />

@@ -37,12 +37,13 @@ type Ref = {
   modified: number;
   id?: string;
   document?: boolean;
+  note?: string;
 };
 async function pack(t: Tree) {
   const entries: Storage = {};
   const stored = new Map<string, Ref>();
   async function store(
-    { id, file: f, document }: Attachment,
+    { id, file: f, document, note }: Attachment,
     folder: string,
     i: number,
   ) {
@@ -53,6 +54,7 @@ async function pack(t: Tree) {
     const ref = {
       id,
       document,
+      note,
       path,
       name: f.name,
       type: f.type,
@@ -106,7 +108,9 @@ function unpack(entries: Storage): Tree {
   )
     throw Error("Неверный формат дерева");
   const stored = new Map<string, { item: Attachment; path: string }>();
-  function restore({ id, document, path, name, type, modified }: Ref) {
+  function restore({ id, document, note, path, name, type, modified }: Ref) {
+    if (note !== undefined && typeof note !== "string")
+      throw Error("Некорректное примечание файла");
     if (!Object.hasOwn(entries, path) || !path.startsWith("media/"))
       throw Error("Нет вложения " + name);
     if (
@@ -121,6 +125,7 @@ function unpack(entries: Storage): Tree {
       if (
         existing.path !== path ||
         existing.item.document !== document ||
+        existing.item.note !== note ||
         existing.item.file.name !== name ||
         existing.item.file.type !== type
       )
@@ -133,7 +138,7 @@ function unpack(entries: Storage): Tree {
     });
     if (!id) return attachment(file);
     if (!document && !photo(file)) throw Error("Неверный тип фотографии");
-    const item = { id, file, document: !!document };
+    const item = { id, file, document: !!document, note };
     stored.set(id, { item, path });
     return item;
   }
@@ -229,6 +234,8 @@ async function verify(t: Tree, entries: Storage, original: Storage) {
       p.files.some(
         (a, j) =>
           a.id !== restoredPerson.files[j].id ||
+          a.note !== restoredPerson.files[j].note ||
+          a.file.name !== restoredPerson.files[j].file.name ||
           a.document !== restoredPerson.files[j].document,
       )
     )

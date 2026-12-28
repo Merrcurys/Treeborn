@@ -99,7 +99,7 @@
     focus: () => void;
     anchor: () => void;
     remove: () => void;
-    viewFile: (f: File) => void;
+    viewFile: (f: import("./tree").Attachment) => void;
   } = $props();
 
   const tabs = [
@@ -632,11 +632,11 @@
             {const currentAvatar = $derived(draft.portrait?.id === item.id)}
             <div class="attachment">
               <div class="row">
-                <button class="file" type="button" onclick={() => viewFile(f)}>
+                <button class="file" type="button" onclick={() => viewFile(item)}>
                   {#if photo(f)}<img alt="" src={url(f)} />{:else}<Download
                     />{/if}
                   <span>
-                    {f.name}<small>
+                    {f.name}{#if item.note}<small>{item.note}</small>{/if}<small>
                       {item.document ? "Документ" : "Фотография"}{currentAvatar
                         ? " · Аватар"
                         : ""} · Связано с людьми — {owners(item).length}

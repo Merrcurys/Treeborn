@@ -482,14 +482,6 @@ p {
   white-space: pre-wrap;
   line-height: 1.6;
 }
-.light {
-  width: auto;
-  max-width: 92vw;
-}
-.light img {
-  max-height: 70vh;
-  max-width: 100%;
-}
 .error {
   position: fixed;
   bottom: 10px;
@@ -771,6 +763,7 @@ section .node .person.portrait:has(.maiden) {
   margin: 0 0 14px;
   font-size: 16px;
 }
+button.primary svg { color: inherit; }
 .workspace svg {
   color: var(--accent);
 }

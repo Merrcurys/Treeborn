@@ -15,7 +15,14 @@
     Grid2X2,
     Network,
   } from "@lucide/svelte";
-  import { type Person, type Tree, attachment, photo } from "./tree";
+  import { surnameFor } from "./names";
+  import {
+    type Attachment,
+    type Person,
+    type Tree,
+    attachment,
+    photo,
+  } from "./tree";
   import { life } from "./view";
   import type { FileEdit, MediaEntry } from "./media";
   import MediaDialog from "./MediaDialog.svelte";
@@ -36,7 +43,7 @@
     media: Map<string, MediaEntry>;
     personTitle: (p: Person) => string;
     open: (p: Person) => void;
-    view: (f: File) => void;
+    view: (f: Attachment) => void;
     url: (f: File) => string;
     save: (f: File) => void;
     update: (edit: FileEdit) => void;
@@ -56,7 +63,7 @@
   let adding = $state(false);
   let pictures = $derived(mode === "Фотографии");
   const normalize = (s: string) => s.trim().toLocaleLowerCase("ru");
-  const surname = (p: Person) => p.last.trim() || "Без фамилии";
+  const surname = (p: Person) => surnameFor(p.last, "M") || "Без фамилии";
   let person = $derived(tree.people.find((p) => p.id === owner));
   let searching = $derived(!!query.trim());
   let all = $derived(
@@ -68,8 +75,11 @@
       if (term)
         return (
           normalize(item.file.name).includes(term) ||
-          people.some((p) =>
-            normalize(personTitle(p) + " " + (p.maiden || "")).includes(term),
+          normalize(item.note || "").includes(term) ||
+          people.some(
+            (p) =>
+              normalize(surname(p)).includes(term) ||
+              normalize(personTitle(p) + " " + (p.maiden || "")).includes(term),
           )
         );
       if (owner !== undefined) return people.some((p) => p.id === owner);
@@ -246,7 +256,7 @@
         <div class="surface asset">
           <button
             class="picture"
-            onclick={() => (photo(file) ? view(file) : save(file))}
+            onclick={() => (photo(file) ? view(entry.item) : save(file))}
             title={photo(file) ? "Посмотреть" : "Скачать"}
           >
             {#if photo(file)}<img
@@ -258,6 +268,11 @@
           <div class="row">
             <div class="info">
               <strong>{file.name}</strong>
+              {#if entry.item.note}<small
+                  style="white-space: pre-wrap; overflow-wrap: anywhere"
+                >
+                  {entry.item.note}
+                </small>{/if}
               <small>
                 {(file.size / 1024).toLocaleString("ru", {
                   maximumFractionDigits: 1,

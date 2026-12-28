@@ -32,6 +32,18 @@
     isDocument = $state(false),
     query = $state("");
   let file = $derived(initial.item.file);
+  let name = $state(""),
+    note = $state("");
+  const extension = $derived(file.name.match(/^.+(\.[^.]+)$/)?.[1] ?? "");
+  const fullName = $derived(
+    name.trim() +
+      (name.trim().toLowerCase().endsWith(extension.toLowerCase())
+        ? ""
+        : extension),
+  );
+  const invalid = $derived(
+    !name.trim() || /^[.]+$|[\\/:*?"<>|\x00-\x1f]/.test(name),
+  );
   let options = $derived.by(() => {
     const term = query.toLowerCase().trim();
     return people
@@ -46,12 +58,30 @@
     people.filter((p) => ids.includes(p.id) && p.id !== locked?.id),
   );
   onMount(() => {
+    name = file.name.slice(0, file.name.length - extension.length);
+    note = initial.item.note ?? "";
     ids = [...initial.ids];
     isDocument = initial.item.document;
     dialog.showModal();
   });
   function submit() {
-    apply({ item: { ...initial.item, document: isDocument }, ids: [...ids] });
+    if (invalid) return;
+    const renamed =
+      fullName === file.name
+        ? file
+        : new File([file], fullName, {
+            type: file.type,
+            lastModified: file.lastModified,
+          });
+    apply({
+      item: {
+        ...initial.item,
+        file: renamed,
+        note: note.trim() || undefined,
+        document: isDocument,
+      },
+      ids: [...ids],
+    });
   }
 </script>
 
@@ -84,6 +114,20 @@
       {:else}<small>Документ</small>{/if}
     </div>
   </div>
+  <label class="metadata">
+    Название файла<input bind:value={name} aria-invalid={invalid} />
+  </label>
+  {#if invalid}<small>
+      Укажите название без специальных символов.
+    </small>{:else if extension}<small>
+      Расширение {extension} сохранится
+    </small>{/if}
+  <label class="metadata">
+    Описание<textarea
+      rows="2"
+      bind:value={note}
+      placeholder="Примечание к файлу"></textarea>
+  </label>
   <strong>Связанные люди · {ids.length}</strong>
   <div class="selected-people">
     {#if locked}<span>{title(locked) || "Текущая карточка"}</span>{/if}
@@ -129,7 +173,7 @@
     <button
       type="button"
       class="primary"
-      disabled={!ids.length && !allowEmpty}
+      disabled={invalid || (!ids.length && !allowEmpty)}
       onclick={submit}
     >
       <Check />{adding ? "Добавить" : "Применить"}
@@ -189,6 +233,15 @@
     flex: none;
     margin: 0;
     accent-color: var(--green);
+  }
+  .metadata {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    cursor: default;
+  }
+  .metadata textarea {
+    min-height: 60px;
   }
   .options {
     height: min(220px, 32dvh);

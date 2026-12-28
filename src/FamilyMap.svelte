@@ -22,7 +22,7 @@
   let host: HTMLDivElement;
   let map = $state.raw<L.Map>();
   let year = $state(2010),
-    online = $state(false),
+    online = $state(true),
     error = $state(""),
     query = $state(""),
     filter = $state("");
@@ -337,7 +337,7 @@
       </button>
     {/each}
     <button aria-pressed={online} onclick={() => (online = true)}>
-      Улицы · онлайн
+      Современная карта · {new Date().getFullYear()}
     </button>
   </div>
   <button

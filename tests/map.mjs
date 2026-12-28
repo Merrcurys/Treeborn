@@ -26,21 +26,36 @@ try {
     console.error(e.message);
   });
   const click = (name) => page.getByText(name, { exact: true }).first().click();
+  await page.route("https://tile.openstreetmap.org/**", (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    }),
+  );
   await page.goto("http://127.0.0.1:4185");
   await page.locator(".person").first().waitFor();
-  await page
-    .locator("input[hidden]")
-    .setInputFiles({
-      name: "example.ged",
-      mimeType: "application/octet-stream",
-      buffer,
-    });
+  await page.locator("input[hidden]").setInputFiles({
+    name: "example.ged",
+    mimeType: "application/octet-stream",
+    buffer,
+  });
   await click("Заменить дерево");
   await page.waitForFunction(
     (n) => document.querySelectorAll(".person").length === n,
     count(buffer.toString(), /^0 @.*@ INDI/gm),
   );
   await click("Карта");
+  assert.equal(
+    await page
+      .getByRole("button", {
+        name: "Современная карта · " + new Date().getFullYear(),
+      })
+      .getAttribute("aria-pressed"),
+    "true",
+  );
   await page.locator(".family-pin").first().waitFor();
   if (!file) assert.equal(await page.locator(".family-pin").count(), 2);
   assert.equal(await page.locator(".place").count(), expected);
@@ -67,6 +82,14 @@ try {
   await page.reload();
   await page.locator(".person").first().waitFor();
   await click("Карта");
+  assert.equal(
+    await page
+      .getByRole("button", {
+        name: "Современная карта · " + new Date().getFullYear(),
+      })
+      .getAttribute("aria-pressed"),
+    "true",
+  );
   await page.getByLabel("Тип события").selectOption("BURI");
   await page
     .locator(".place small")
