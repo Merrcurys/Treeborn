@@ -50,7 +50,7 @@ jobs:
             args: --bundles deb,appimage
           - os: macos-15
             name: macOS-universal
-            args: --target universal-apple-darwin --bundles dmg
+            args: --target universal-apple-darwin --bundles app,dmg
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,6 +91,7 @@ jobs:
               ;;
             macOS)
               cp universal-apple-darwin/release/bundle/dmg/*.dmg packages/Treeborn-macOS-universal.dmg
+              tar -czf packages/Treeborn-macOS-universal.app.tar.gz -C universal-apple-darwin/release/bundle/macos Treeborn.app
               ;;
           esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -110,11 +111,23 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: Treeborn-*
           merge-multiple: true
           path: packages
+      - name: Подписать обновления и подготовить latest.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node .github/sign-updates.mjs
       - name: Добавить сборки в GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}

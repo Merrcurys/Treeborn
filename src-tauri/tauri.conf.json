@@ -23,6 +23,14 @@
       "csp": null
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI1MjEzQzM3MTk5NDcwNDUKUldSRmNKUVpOendodFNUYU9hREtiYkJ2VGp0a2RsRkx5ZDk3bzNnWVRqTHBpQlhuWjZKZHZQODIK",
+      "requireSignedVersion": true,
+      "endpoints": ["https://github.com/Merrcurys/Treeborn/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

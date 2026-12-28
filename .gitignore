@@ -43,6 +43,7 @@ tree.json
 .env
 .env.*
 !.env.example
+*.key.pub
 *.pem
 *.key
 *.pfx

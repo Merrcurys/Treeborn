@@ -1,0 +1,22 @@
+# В контекст сборки входят только исходники веб-приложения.
+**
+!package.json
+!package-lock.json
+!svelte.config.js
+!vite.config.js
+!tsconfig.json
+!src/
+!src/**/*.svelte
+!src/**/*.ts
+!src/**/*.css
+!src/app.html
+!src/cities.json
+!static/
+!static/tree.svg
+!static/atlas.svg
+!static/family.png
+!static/maps/
+!static/maps/*.geojson
+!static/maps/*.txt
+!docker/
+!docker/nginx.conf

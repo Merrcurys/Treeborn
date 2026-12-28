@@ -3,6 +3,7 @@
   import { ShieldAlert } from "@lucide/svelte";
   import { mediaIndex, applyFile, type FileEdit } from "../media";
   import ArchivePage from "../ArchivePage.svelte";
+  import UpdateButton from "../UpdateButton.svelte";
   import RelativePicker from "../RelativePicker.svelte";
   import { linkRelative } from "../relatives";
   import PersonSheet from "../PersonSheet.svelte";
@@ -673,6 +674,10 @@
   </nav>
   <div class="dragspace" data-tauri-drag-region></div>
   <div class="tools" inert={busy || !ready}>
+    {#if appWindow}<UpdateButton save={async () => {
+      await saving;
+      return persist();
+    }} backup={() => output("zip")} />{/if}
     <button
       title={dark ? "Светлая тема" : "Тёмная тема"}
       onclick={() => (dark = !dark)}

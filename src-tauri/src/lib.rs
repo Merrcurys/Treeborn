@@ -1,6 +1,8 @@
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![install_update])
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .setup(|app| {
@@ -12,6 +14,66 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("Treeborn failed to start");
+}
+
+#[tauri::command]
+async fn install_update(
+    app: tauri::AppHandle,
+    tag: String,
+    progress: tauri::ipc::Channel<i32>,
+) -> Result<(), String> {
+    use std::time::Duration;
+    use tauri_plugin_updater::UpdaterExt;
+    let updater = app
+        .updater_builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|_| "Не удалось настроить установку обновлений.")?;
+    let mut update = updater
+        .check()
+        .await
+        .map_err(
+            |_| "Не удалось получить описание обновления. Проверьте подключение и повторите позже.",
+        )?
+        .ok_or("Новая версия уже недоступна. Проверьте обновления снова.")?;
+    // Пока было открыто окно, владелец мог опубликовать другой выпуск.
+    if tag != format!("v{}", update.version)
+        || !update.download_url.as_str().starts_with(&format!(
+            "https://github.com/Merrcurys/Treeborn/releases/download/{tag}/"
+        ))
+    {
+        return Err("Выпуск изменился. Проверьте обновления снова.".into());
+    }
+    update.timeout = Some(Duration::from_secs(600));
+    let mut received = 0u64;
+    let mut last = 0;
+    let bytes = update
+        .download(
+            |size, total| {
+                received += size as u64;
+                if let Some(total) = total.filter(|n| *n > 0) {
+                    let percent = (received.saturating_mul(100) / total).min(100) as i32;
+                    if percent > last {
+                        last = percent;
+                        let _ = progress.send(percent);
+                    }
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(
+            |_| "Не удалось загрузить обновление или подтвердить его подпись. Установка отменена.",
+        )?;
+    let _ = progress.send(101);
+    update.install(bytes).map_err(
+        |_| "Не удалось установить обновление. Проверьте права доступа и свободное место.",
+    )?;
+    // На Windows установщик NSIS сам завершает процесс и перезапускает Treeborn.
+    #[cfg(not(target_os = "windows"))]
+    app.restart();
+    #[cfg(target_os = "windows")]
+    Ok(())
 }
 
 // Некоторые драйверы передают жест прямо в WebView2, минуя DOM wheel.
