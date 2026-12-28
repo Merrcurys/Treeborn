@@ -1,0 +1,81 @@
+name: Проверки Treeborn
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+    inputs:
+      version:
+        type: string
+      web:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Интерфейс и тесты Chromium
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          version: ${{ inputs.version }}
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: npx --no-install playwright-core install chromium --only-shell
+      - name: Проверить версии и измерить покрытие модульных тестов
+        run: node --test --experimental-test-coverage tests/release.test.mjs tests/branches.test.mjs
+      - name: Проверить приложение
+        env:
+          TREEBORN_CHROMIUM: '1'
+          TREEBORN_REVIEW: '1'
+        shell: bash
+        run: |
+          mkdir -p test-results
+          npm test 2>&1 | tee test-results/tests.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: Review-Web
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: Упаковать проверенный сайт
+        if: inputs.web
+        working-directory: build
+        run: |
+          7z a -tzip ../Treeborn-Web.zip .
+          7z t ../Treeborn-Web.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.web
+        with:
+          name: Treeborn-Web
+          path: Treeborn-Web.zip
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+
+  rust:
+    name: Форматирование, Clippy и тесты Rust
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          version: ${{ inputs.version }}
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable test --locked --workspace --no-fail-fast

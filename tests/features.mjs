@@ -1,13 +1,13 @@
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./browser.mjs";
 import { preview } from "vite";
 import assert from "node:assert/strict";
 const server = await preview({
   preview: { host: "127.0.0.1", port: 4173, strictPort: true },
 });
-const b = await chromium.launch({ channel: "msedge" });
+const b = await launchBrowser();
 try {
   const p = await b.newPage({ viewport: { width: 1440, height: 920 } });
-  p.setDefaultTimeout(5000);
+  p.setDefaultTimeout(process.env.CI ? 30000 : 5000);
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
   await p.route("https://tile.openstreetmap.org/**", (route) =>
@@ -32,9 +32,29 @@ try {
           c.getBoundingClientRect().top,
       ),
   );
+  if (process.env.TREEBORN_REVIEW && !process.argv[2]) {
+    await p.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all([...document.images].map((image) => image.decode()));
+    });
+    await p.screenshot({
+      path: "test-results/tree-light.png",
+      animations: "disabled",
+    });
+  }
   await p.getByTitle("Тёмная тема").click();
   await p.reload();
   await p.locator(".dark .person").first().waitFor();
+  if (process.env.TREEBORN_REVIEW && !process.argv[2]) {
+    await p.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all([...document.images].map((image) => image.decode()));
+    });
+    await p.screenshot({
+      path: "test-results/tree-dark.png",
+      animations: "disabled",
+    });
+  }
   await p.getByTitle("Светлая тема").click();
   const example = {
     name: "calendar.ged",

@@ -37,11 +37,7 @@ async fn install_update(
         )?
         .ok_or("Новая версия уже недоступна. Проверьте обновления снова.")?;
     // Пока было открыто окно, владелец мог опубликовать другой выпуск.
-    if tag != format!("v{}", update.version)
-        || !update.download_url.as_str().starts_with(&format!(
-            "https://github.com/Merrcurys/Treeborn/releases/download/{tag}/"
-        ))
-    {
+    if !matches_release(&tag, &update.version, update.download_url.as_str()) {
         return Err("Выпуск изменился. Проверьте обновления снова.".into());
     }
     update.timeout = Some(Duration::from_secs(600));
@@ -107,4 +103,33 @@ fn install_zoom_handler(app: &tauri::App) -> tauri::Result<()> {
             eprintln!("Не удалось подключить масштабирование WebView2: {err}");
         }
     })
+}
+
+fn matches_release(tag: &str, version: &str, url: &str) -> bool {
+    tag == format!("v{version}")
+        && url.starts_with(&format!(
+            "https://github.com/Merrcurys/Treeborn/releases/download/{tag}/"
+        ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_release;
+
+    #[test]
+    fn update_must_match_repository_and_selected_version() {
+        let url = "https://github.com/Merrcurys/Treeborn/releases/download/v1.2.3/Treeborn.exe";
+        assert!(matches_release("v1.2.3", "1.2.3", url));
+        assert!(!matches_release("v1.2.3", "1.2.4", url));
+        assert!(!matches_release(
+            "v1.2.3",
+            "1.2.3",
+            &url.replace("v1.2.3", "v1.2.30")
+        ));
+        assert!(!matches_release(
+            "v1.2.3",
+            "1.2.3",
+            &url.replace("Merrcurys", "Other")
+        ));
+    }
 }

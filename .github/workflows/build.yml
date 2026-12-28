@@ -1,0 +1,127 @@
+name: Сборка Treeborn
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Платформа
+        type: choice
+        options: [all, Windows-x64, Windows-arm64, Linux-x64, Linux-arm64, macOS-universal, Web, Docker]
+        default: all
+  workflow_call:
+    inputs:
+      version:
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}-${{ inputs.platform || github.workflow }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+    with:
+      version: ${{ inputs.version || '' }}
+      web: ${{ !inputs.platform || inputs.platform == 'all' || inputs.platform == 'Web' }}
+
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      native: ${{ steps.matrix.outputs.native }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: matrix
+        env:
+          PLATFORM: ${{ inputs.platform || 'all' }}
+        run: node .github/matrix.mjs "$PLATFORM" >> "$GITHUB_OUTPUT"
+
+  desktop:
+    name: Сборка · ${{ matrix.name }}
+    needs: [check, plan]
+    if: needs.plan.outputs.native == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      PLATFORM: ${{ matrix.name }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          version: ${{ inputs.version }}
+      - name: Подготовить Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libxdo-dev patchelf libfuse2t64 file build-essential xdg-utils \
+            xvfb xauth weston
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: rustup default stable
+      - shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          else
+            rustup target add "$TARGET"
+          fi
+      - run: npm ci
+      - name: Собрать приложение и установщики
+        shell: bash
+        run: npm run tauri -- build --ci --target "$TARGET" --bundles "${{ matrix.bundles }}"
+      - name: Проверить EXE, установку и удаление
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/windows.ps1
+      - name: Проверить сборку и создать пакеты
+        if: runner.os != 'Windows'
+        run: bash .github/unix.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Treeborn-${{ matrix.name }}
+          path: packages/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: runner.os == 'Windows'
+        with:
+          name: Treeborn-${{ matrix.name }}-Portable
+          path: portable/*.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  docker:
+    needs: check
+    if: "!inputs.platform || inputs.platform == 'all' || inputs.platform == 'Docker'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          version: ${{ inputs.version }}
+      - run: docker compose up --build --wait --wait-timeout 60
+      - name: Проверить сайт в контейнере
+        run: |
+          curl -fsS http://127.0.0.1:8080/ | grep -q '_app/'
+          curl -fsS http://127.0.0.1:8080/maps/1900.geojson -o /dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/.git/config)" = 404
+      - if: always()
+        run: docker compose down

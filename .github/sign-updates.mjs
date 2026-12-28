@@ -1,18 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, statSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { version as checkVersion } from "./version.mjs";
 
 const read = (file) => readFileSync(file, "utf8").trim();
-const { version } = JSON.parse(read("src-tauri/tauri.conf.json"));
-const tag = process.env.GITHUB_REF_NAME;
-if (
-  tag !== "v" + version ||
-  !/^v\d+\.\d+\.\d+$/.test(tag) ||
-  JSON.parse(read("package.json")).version !== version ||
-  read("src-tauri/Cargo.toml").match(/^version = "([^"]+)"/m)?.[1] !== version
-)
-  throw Error(
-    "Версия тега должна совпадать с версиями Treeborn в конфигурации.",
-  );
+const tag = process.env.RELEASE_TAG;
+if (!tag?.startsWith("v")) throw Error("Нужен тег версии vX.Y.Z");
+const version = checkVersion(".", tag.slice(1));
 if (!process.env.TAURI_SIGNING_PRIVATE_KEY)
   throw Error("Добавьте TAURI_SIGNING_PRIVATE_KEY в секреты GitHub Actions.");
 
@@ -22,7 +16,9 @@ function sign(name, targets) {
   execFileSync(
     process.execPath,
     [
-      "node_modules/@tauri-apps/cli/tauri.js",
+      fileURLToPath(
+        new URL("../node_modules/@tauri-apps/cli/tauri.js", import.meta.url),
+      ),
       "signer",
       "sign",
       "--app-version",
@@ -41,9 +37,22 @@ function sign(name, targets) {
     name;
   for (const target of targets) platforms[target] = { url, signature };
 }
-sign("Treeborn-Windows-x64-setup.exe", ["windows-x86_64"]);
-sign("Treeborn-Linux-x64.AppImage", ["linux-x86_64"]);
-sign("Treeborn-Linux-x64.deb", ["linux-x86_64-deb"]);
+for (const name of [
+  "Treeborn-Web.zip",
+  "Treeborn-macOS-universal.dmg",
+  "Treeborn-Windows-x64-Portable.zip",
+  "Treeborn-Windows-arm64-Portable.zip",
+]) {
+  if (!statSync("packages/" + name).size) throw Error("Пустой архив " + name);
+}
+for (const [arch, target] of [
+  ["x64", "x86_64"],
+  ["arm64", "aarch64"],
+]) {
+  sign("Treeborn-Windows-" + arch + "-setup.exe", ["windows-" + target]);
+  sign("Treeborn-Linux-" + arch + ".AppImage", ["linux-" + target]);
+  sign("Treeborn-Linux-" + arch + ".deb", ["linux-" + target + "-deb"]);
+}
 sign("Treeborn-macOS-universal.app.tar.gz", [
   "darwin-x86_64",
   "darwin-aarch64",

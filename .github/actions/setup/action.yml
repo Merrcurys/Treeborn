@@ -1,0 +1,18 @@
+name: Подготовить Treeborn
+description: Установить Node.js и синхронизировать версию перед сборкой
+inputs:
+  version:
+    description: Версия для ручного выпуска
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '24'
+        cache: npm
+    - shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        TREEBORN_VERSION: ${{ inputs.version }}
+      run: node .github/version.mjs

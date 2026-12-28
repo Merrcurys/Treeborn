@@ -1,4 +1,4 @@
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./browser.mjs";
 import { preview } from "vite";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -14,12 +14,12 @@ const expected = count(buffer.toString(), /^2 PLAC /gm);
 const server = await preview({
   preview: { host: "127.0.0.1", port: 4185, strictPort: true },
 });
-const browser = await chromium.launch({ channel: "msedge" });
+const browser = await launchBrowser();
 try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
   });
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(process.env.CI ? 30000 : 15000);
   const errors = [];
   page.on("pageerror", (e) => {
     errors.push(e);

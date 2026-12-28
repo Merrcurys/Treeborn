@@ -4,6 +4,8 @@ node_modules/
 /build/
 /dist/
 /package/
+/packages/
+/portable/
 .vite/
 vite.config.*.timestamp-*
 

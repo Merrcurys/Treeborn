@@ -1,14 +1,14 @@
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./browser.mjs";
 import { preview } from "vite";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const server = await preview({
   preview: { host: "127.0.0.1", port: 4191, strictPort: true },
 });
-const browser = await chromium.launch({ channel: "msedge" });
+const browser = await launchBrowser();
 try {
   const p = await browser.newPage({ viewport: { width: 1440, height: 940 } });
-  p.setDefaultTimeout(9500);
+  p.setDefaultTimeout(process.env.CI ? 30000 : 9500);
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
   const click = (label) => p.getByText(label, { exact: true }).first().click();
@@ -64,6 +64,10 @@ try {
   assert.equal(await p.getByLabel("Связь с персоной").inputValue(), "Супруги");
   await click("Сохранить");
   await p.locator(".person.anonymous").nth(1).waitFor();
+  await p
+    .getByText("Сохранено локально", { exact: true })
+    .first()
+    .waitFor({ state: "attached" });
   await p.reload();
   const wife = p.locator(".person.anonymous").filter({ hasText: "Олега" });
   await wife.waitFor();
@@ -163,6 +167,10 @@ try {
   await p.getByRole("button", { name: "Открыть", exact: true }).click();
   assert.equal(await card("Максим").locator("em").innerText(), "Я");
   await card("Игнат").waitFor();
+  await p
+    .getByText("Сохранено локально", { exact: true })
+    .first()
+    .waitFor({ state: "attached" });
   await p.reload();
   await card("Максим").waitFor();
   assert.equal(await card("Максим").locator("em").innerText(), "Я");

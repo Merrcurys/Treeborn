@@ -1,13 +1,13 @@
-import { chromium } from "playwright-core";
+import { launchBrowser } from "./browser.mjs";
 import assert from "node:assert/strict";
 import { preview } from "vite";
-const browser = await chromium.launch({ channel: "msedge", headless: true });
+const browser = await launchBrowser();
 const server = await preview({ preview: { host: "127.0.0.1", port: 4173 } });
 try {
   const page = await browser.newPage({
     viewport: { width: 1366, height: 840 },
   });
-  page.setDefaultTimeout(6000);
+  page.setDefaultTimeout(process.env.CI ? 30000 : 6000);
   page.on("pageerror", console.error);
   page.on("console", (m) => {
     if (m.type() === "error") console.error(m.text());
@@ -31,6 +31,10 @@ try {
   await click("Вид дерева");
   await page.locator(".view select").first().selectOption("I12");
   assert.equal(await card.locator("em").innerText(), "Отец");
+  await page
+    .getByText("Сохранено локально", { exact: true })
+    .first()
+    .waitFor({ state: "attached" });
   await page.reload();
   await count(14);
   assert.equal(await card.locator("em").innerText(), "Отец");
