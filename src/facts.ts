@@ -9,6 +9,7 @@ import {
   pointer,
 } from "./gedcom";
 import { labels, type Person, type Tree, type RecordNode as N } from "./tree";
+import { isAdopted } from "./kinship";
 import { dateInput, localDate, sortDate } from "./dates";
 
 export const eventNames: Record<string, string> = {
@@ -179,6 +180,10 @@ export function labelDate(n: N) {
 export function closeFamily(t: Tree, id: string) {
   const parentsOf = t.families.filter((f) => f.children.includes(id));
   const parents = new Set(parentsOf.flatMap((f) => f.parents));
+  const child = t.people.find((p) => p.id === id);
+  const biological = new Set(
+    parentsOf.filter((f) => !isAdopted(child, f)).flatMap((f) => f.parents),
+  );
   const siblings = t.families
     .filter(
       (f) => parentsOf.includes(f) || f.parents.some((p) => parents.has(p)),
@@ -192,9 +197,13 @@ export function closeFamily(t: Tree, id: string) {
     {
       title: "Родители",
       people: people(parents),
-      add: parentsOf[0]?.parents.length >= 2 ? "" : "Родитель",
+      add: biological.size >= 2 ? "" : "Родитель",
     },
-    { title: "Братья и сёстры", people: people(new Set(siblings)), add: "" },
+    {
+      title: "Братья и сёстры",
+      people: people(new Set(siblings)),
+      add: "Брат или сестра",
+    },
     {
       title: "Супруги",
       people: people(new Set(unions.flatMap((f) => f.parents))),

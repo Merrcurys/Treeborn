@@ -1,4 +1,5 @@
 import { eventDate } from "./events";
+import { isAdopted } from "./kinship";
 import { type Tree, type Person, full } from "./tree";
 import { bounds, localDate } from "./dates";
 import { individual, base } from "./gedcom";
@@ -124,7 +125,7 @@ export function problems(t: Tree) {
       }
       for (const childId of f.children) {
         const child = people.get(childId);
-        if (!child) continue;
+        if (!child || isAdopted(child, f)) continue;
         const date = bounds(child.born);
         if (!date) continue;
         const text =

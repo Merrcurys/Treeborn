@@ -1,4 +1,26 @@
-import type { Tree, Person } from "./tree";
+import type { Tree, Person, Family } from "./tree";
+
+// Тип родства относится к связи ребёнка с конкретной семьёй.
+export function isAdopted(child: Person | undefined, family: Family) {
+  const id = family.record?.id;
+  return (
+    !!id &&
+    !!child?.record?.children.some(
+      (link) =>
+        link.tag === "FAMC" &&
+        link.value === id &&
+        link.children.some(
+          (c) => c.tag === "PEDI" && c.value.toLowerCase() === "adopted",
+        ),
+    )
+  );
+}
+
+export function adoptiveRole(person: Person, parent: boolean) {
+  if (person.sex === "F") return parent ? "Приёмная мать" : "Приёмная дочь";
+  if (person.sex === "M") return parent ? "Приёмный отец" : "Приёмный сын";
+  return parent ? "Приёмный родитель" : "Приёмный ребёнок";
+}
 const plural = [
   "",
   "Двоюродн",
@@ -50,10 +72,15 @@ export function kinship(t: Tree, root: string) {
         parents: new Set<string>(),
         children: new Set<string>(),
         mates: new Set<string>(),
+        siblings: new Set<string>(),
       },
     ]),
   );
-  for (const f of t.families)
+  for (const f of t.families) {
+    if (!f.parents.length)
+      for (const child of f.children)
+        for (const sibling of f.children)
+          if (child !== sibling) edges.get(child)?.siblings.add(sibling);
     for (const p of f.parents) {
       for (const c of f.children) {
         edges.get(p)?.children.add(c);
@@ -62,6 +89,7 @@ export function kinship(t: Tree, root: string) {
       for (const other of f.parents)
         if (other !== p) edges.get(p)?.mates.add(other);
     }
+  }
   const result = new Map<string, string>();
   if (!people.has(root)) return result;
   function blood(start: string, suffix: string) {
@@ -74,14 +102,26 @@ export function kinship(t: Tree, root: string) {
       const person = people.get(id)!;
       if (!result.has(id)) result.set(id, label(person, up, down) + suffix);
       const e = edges.get(id)!;
-      if (!down)
+      if (!down) {
+        for (const sibling of e.siblings)
+          queue.push({ id: sibling, up: up + 1, down: 1 });
         for (const next of e.parents)
           queue.push({ id: next, up: up + 1, down });
+      }
       for (const next of e.children)
         queue.push({ id: next, up, down: down + 1 });
     }
   }
   blood(root, "");
+  for (const f of t.families) {
+    if (f.children.includes(root) && isAdopted(people.get(root), f))
+      for (const id of f.parents)
+        result.set(id, adoptiveRole(people.get(id)!, true));
+    if (f.parents.includes(root))
+      for (const id of f.children)
+        if (isAdopted(people.get(id), f))
+          result.set(id, adoptiveRole(people.get(id)!, false));
+  }
   const spouse = (p: Person) =>
     p.sex === "F" ? "Жена" : p.sex === "M" ? "Муж" : "Супруг(а)";
 

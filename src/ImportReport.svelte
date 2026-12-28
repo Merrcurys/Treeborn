@@ -3,11 +3,13 @@
   import { type Tree, full } from "./tree";
   import { summary, sourceVersion } from "./gedcom";
   import { merge, candidates } from "./merge";
+  import { FolderPlus } from "@lucide/svelte";
   let {
     tree,
     incoming,
     missing,
     accept,
+    separate,
     backup,
     restore = false,
     busy,
@@ -16,6 +18,7 @@
     incoming: Tree;
     missing: number;
     accept: (t: Tree) => void;
+    separate: () => void;
     backup: () => void;
     restore: boolean;
     busy: boolean;
@@ -57,9 +60,15 @@
     одновременно либо упакуйте их в ZIP с сохранением путей. Ссылки останутся в
     дереве.
   </p>{/if}
+{#if !restore && !joining}
+  <button class="primary" disabled={busy} onclick={separate}>
+    <FolderPlus />Открыть как новое дерево
+  </button>
+{/if}
 <p>
-  Перед изменением текущее дерево и вложения сохранятся локально. Новая копия
-  заменит предыдущую.
+  {restore ? "При восстановлении" : "При замене или объединении"} дерево «{tree.title}»
+  и его вложения сохранятся в резервной копии. Она заменит предыдущую копию
+  только этого дерева.
 </p>
 {#if !restore}
   <button class="border" disabled={busy} onclick={backup}>
@@ -95,7 +104,7 @@
   {/if}
 {/if}
 <button
-  class="primary"
+  class={restore || joining ? "primary" : "border"}
   disabled={busy || (joining && conflict)}
   onclick={() => accept(result)}
 >

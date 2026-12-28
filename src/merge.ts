@@ -1,4 +1,11 @@
-import { full, type Person, type Tree, type RecordNode as N } from "./tree";
+import {
+  full,
+  type Person,
+  type Attachment,
+  type Crop,
+  type Tree,
+  type RecordNode as N,
+} from "./tree";
 import { records, fromRecords, walk } from "./gedcom";
 const key = (p: Person) =>
   full(p).trim().toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ");
@@ -83,14 +90,32 @@ export function merge(a: Tree, b: Tree, links: Record<string, string>) {
     if (n.id) n.id = rename.get(n.id)!;
     if (rename.has(n.value)) n.value = rename.get(n.value)!;
   });
-  const files = new Map<string, File[]>();
+  const files = new Map<string, Attachment[]>();
+  const portraits = new Map<string, Crop>();
+  const existing = new Set([
+    ...a.people.flatMap((p) => p.files.map((x) => x.id)),
+    ...Object.values(a.linkedFiles ?? {}).map((x) => x.id),
+  ]);
+  const incoming = new Map<string, Attachment>();
+  function importFile(item: Attachment) {
+    if (!existing.has(item.id)) return item;
+    if (!incoming.has(item.id))
+      incoming.set(item.id, { ...item, id: crypto.randomUUID() });
+    return incoming.get(item.id)!;
+  }
   for (const [list, t] of [
     [left, a],
     [right, b],
   ] as const)
     t.people.forEach((p, i) => {
       const id = list[i].id!;
-      files.set(id, [...(files.get(id) ?? []), ...p.files]);
+      const attachments = list === right ? p.files.map(importFile) : p.files;
+      files.set(id, [...(files.get(id) ?? []), ...attachments]);
+      if (p.portrait && !portraits.has(id)) {
+        const pos = p.files.findIndex((f) => f.id === p.portrait!.id);
+        if (pos >= 0)
+          portraits.set(id, { ...p.portrait, id: attachments[pos].id });
+      }
     });
   for (const n of right) {
     const dest = join.get(n);
@@ -102,12 +127,15 @@ export function merge(a: Tree, b: Tree, links: Record<string, string>) {
   result.root =
     left[a.people.findIndex((x) => x.id === a.root)]?.id ??
     result.people[0]?.id;
-  for (const p of result.people) p.files = files.get(p.id) ?? [];
+  for (const p of result.people) {
+    p.files = files.get(p.id) ?? [];
+    if (portraits.has(p.id)) p.portrait = portraits.get(p.id);
+  }
   result.linkedFiles = { ...a.linkedFiles };
   for (const [path, file] of Object.entries(b.linkedFiles ?? {})) {
     let k = path;
     while (Object.hasOwn(result.linkedFiles, k)) k = "import/" + k;
-    result.linkedFiles[k] = file;
+    result.linkedFiles[k] = importFile(file);
   }
   return result;
 }

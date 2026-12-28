@@ -162,6 +162,15 @@ footer button {
 .heading svg {
   color: #718078;
 }
+.heading span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tree-context {
+  margin: 6px 0 12px;
+  overflow-wrap: anywhere;
+}
 small {
   font-size: 13px;
   font-weight: 550;
@@ -256,15 +265,11 @@ small svg {
 .person.anonymous strong {
   white-space: pre-line;
 }
-.memorial:before {
-  content: "";
+.memorial .ribbon {
   position: absolute;
   left: 0;
   top: 0;
-  width: 26px;
-  height: 26px;
-  background: #48433f;
-  clip-path: polygon(0 82%, 82% 0, 100% 0, 0 100%);
+  pointer-events: none;
 }
 .person:hover,
 .selected .person {
@@ -282,6 +287,17 @@ small svg {
   font-weight: 700;
   flex: none;
   object-fit: cover;
+}
+.portrait-frame {
+  overflow: hidden;
+  display: block;
+}
+.portrait-frame img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  pointer-events: none;
 }
 .person strong,
 .person em {
@@ -626,9 +642,6 @@ body {
   filter: brightness(1.7);
   opacity: 0.24;
 }
-.dark .person.memorial:before {
-  background: #96a49f;
-}
 .dark .brand img {
   filter: brightness(2);
 }
@@ -900,12 +913,84 @@ section,
 }
 .menu.file {
   top: 48px;
+  width: min(335px, 94vw);
+  min-width: 0;
+  max-height: calc(100dvh - 60px);
+  overflow: auto;
+  padding: 9px;
 }
 header.custom ~ .menu.file {
-  right: 145px;
+  right: clamp(3vw, 97vw - 335px, 145px);
+}
+.menu.file [role="group"] + [role="group"] {
+  margin-top: 6px;
+  padding-top: 9px;
+  border-top: 1px solid var(--stroke);
+}
+.menu.file h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 3px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 750;
+  color: var(--accent);
+  background: var(--tint);
+}
+.menu.file #export-title {
+  color: #355f88;
+  background: #eaf1f8;
+}
+.dark .menu.file #export-title {
+  color: #adceef;
+  background: #293f51;
+}
+.menu.file button {
+  gap: 10px;
+  padding: 10px 11px;
+  text-align: left;
+}
+.menu.file svg {
+  width: 18px;
+  height: 18px;
+}
+.menu.file button svg {
+  opacity: 0.72;
 }
 .menu.title {
   top: 117px;
+  width: min(335px, 94vw);
+  max-height: calc(100dvh - 129px);
+  overflow: auto;
+}
+.menu.title h3 {
+  margin: 7px 12px 10px;
+  font-size: 15px;
+}
+.tree-list {
+  max-height: min(360px, 40dvh);
+  overflow: auto;
+  border-bottom: 1px solid var(--stroke);
+  padding-bottom: 7px;
+  margin-bottom: 4px;
+}
+.tree-list button {
+  text-align: left;
+  padding: 9px 12px;
+}
+.tree-list button[aria-current] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.tree-list span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.tree-list small {
+  margin-top: 2px;
+  font-size: 12px;
 }
 header.custom ~ .cover,
 header.custom ~ .overlay {
@@ -954,10 +1039,6 @@ section .canvas * {
 }
 section .canvas {
   overscroll-behavior: contain;
-}
-.menu.file {
-  max-height: calc(100dvh - 60px);
-  overflow: auto;
 }
 .timeline {
   border-left: 2px solid var(--stroke);

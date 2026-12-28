@@ -72,6 +72,10 @@ try {
   await page.getByTitle("Светлая тема").first().click();
   assert.equal(await card.locator("em").innerText(), "Я");
   await page.locator(".selected .add").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Сын", exact: true })
+    .click();
   await page.getByLabel("Имя", { exact: true }).fill("Тест");
   await page.getByLabel("Отчество", { exact: true }).fill("Тестович");
   await click("Файлы");
@@ -93,7 +97,7 @@ try {
   await count(15);
   for (const [label, ext] of [
     ["ZIP со всеми файлами", "zip"],
-    ["GEDCOM без вложений", "ged"],
+    ["GEDCOM 5.5.1 без вложений", "ged"],
   ]) {
     await click("Импорт и экспорт");
     const event = page.waitForEvent("download");
@@ -115,6 +119,7 @@ try {
       ext === "zip" ? 14 : 0,
     );
     await click("Документы");
+    await click("Все файлы");
     assert.equal(
       await page.getByText("doc.txt").count(),
       ext === "zip" ? 1 : 0,

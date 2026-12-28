@@ -66,8 +66,9 @@ export function layout(
     return head;
   }
   for (const f of t.families) {
-    if (!f.parents.length) continue;
-    const key = find(f.parents[0]);
+    const first = f.parents[0] ?? f.children[0];
+    if (!first) continue;
+    const key = find(first);
     for (const id of [...f.parents, ...f.children]) parent.set(find(id), key);
   }
   const parts = new Map<string, Tree>();
@@ -77,8 +78,10 @@ export function layout(
       parts.set(key, { people: [], families: [], title: "", root: t.root });
     parts.get(key)!.people.push(p);
   }
-  for (const f of t.families)
-    if (f.parents.length) parts.get(find(f.parents[0]))?.families.push(f);
+  for (const f of t.families) {
+    const first = f.parents[0] ?? f.children[0];
+    if (first) parts.get(find(first))?.families.push(f);
+  }
   if (parts.size <= 1) return component(t, reverse, colors);
   const blocks = [...parts.values()]
     .sort((a, b) => b.people.length - a.people.length)
@@ -118,7 +121,7 @@ function component(t: Tree, reverse: boolean, colors: Map<string, string>) {
   const edges = new Map(
     nodes.map((n) => [
       n,
-      { up: [] as Node[], down: [] as Node[], mates: [] as Node[] },
+      { up: [] as Node[], down: [] as Node[], mates: [] as Node[], siblings: [] as Node[] },
     ]),
   );
   const roles = new Map<string, string>();
@@ -130,6 +133,14 @@ function component(t: Tree, reverse: boolean, colors: Map<string, string>) {
   function side(n: Node) {
     const sex = ["M", "F"].includes(n.p.sex) ? n.p.sex : roles.get(n.p.id);
     return sex === "M" ? -1 : sex === "F" ? 1 : 0;
+  }
+  const siblingGroups = t.families
+    .filter((f) => !f.parents.length && f.children.length > 1)
+    .map((f) => f.children.map((id) => byId.get(id)!));
+  for (const group of siblingGroups) {
+    const [first, ...others] = group;
+    edges.get(first)!.siblings.push(...others);
+    for (const sibling of others) edges.get(sibling)!.siblings.push(first);
   }
   const families = t.families
     .map((f) => ({
@@ -175,6 +186,7 @@ function component(t: Tree, reverse: boolean, colors: Map<string, string>) {
       const e = edges.get(n)!;
       for (const [list, d] of [
         [e.mates, 0],
+        [e.siblings, 0],
         [e.up, -1],
         [e.down, 1],
       ] as const)
@@ -253,7 +265,7 @@ function component(t: Tree, reverse: boolean, colors: Map<string, string>) {
     .sort((a, b) => a - b)
     .map((k) => rows.get(k)!);
   const sibling = (a: Node, b: Node) =>
-    edges.get(a)!.up.some((p) => edges.get(b)!.up.includes(p));
+    edges.get(a)!.siblings.includes(b) || edges.get(a)!.up.some((p) => edges.get(b)!.up.includes(p));
   function offsets(g: Group) {
     g.nodes.forEach(
       (n, j) => (n.offset = (j - (g.nodes.length - 1) / 2) * pairStep),
@@ -528,6 +540,18 @@ function component(t: Tree, reverse: boolean, colors: Map<string, string>) {
     }
     const last = layers.length ? layers[layers.length - 1][0].nodes[0].y : 0;
     for (const n of nodes) n.y = (n.y - last / 2) * sign;
+    // У братьев и сестёр без известных родителей только общая линия,
+    // без вымышленных карточек и значка брака.
+    for (const group of siblingGroups) {
+      const sorted = [...group].sort((a,b) => a.x - b.x);
+      const track = sorted[0].y - sign * 155;
+      const segments = sorted.map((n, i) => ({
+        id: n.p.id,
+        d: `M${n.x} ${n.y} V${track}` + (i ? ` H${sorted[i - 1].x}` : ""),
+      }));
+      lines.push({ path: segments.map((s) => s.d).join(" "), segments, dx: 0,
+        ids: sorted.map((n) => n.p.id) });
+    }
     for (const { parents, children, x, lane } of links) {
       const [a, b] = parents;
       const far = b && Math.abs(a.x - b.x) > pairStep + 1;

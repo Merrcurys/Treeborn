@@ -1,14 +1,24 @@
 import type { Tree } from "./tree";
+import { isAdopted } from "./kinship";
 export function connections(tree: Tree, root: string) {
+  const people = new Map(tree.people.map((p) => [p.id, p]));
   const up = new Map<string, Set<string>>(),
-    down = new Map<string, Set<string>>();
+    down = new Map<string, Set<string>>(),
+    birthParents = new Map<string, Set<string>>(),
+    birthChildren = new Map<string, Set<string>>();
+  function add(graph: typeof up, from: string, to: string) {
+    if (!graph.has(from)) graph.set(from, new Set());
+    graph.get(from)!.add(to);
+  }
   for (const f of tree.families)
     for (const p of f.parents)
       for (const c of f.children) {
-        if (!up.has(c)) up.set(c, new Set());
-        if (!down.has(p)) down.set(p, new Set());
-        up.get(c)!.add(p);
-        down.get(p)!.add(c);
+        add(up, c, p);
+        add(down, p, c);
+        if (!isAdopted(people.get(c), f)) {
+          add(birthParents, c, p);
+          add(birthChildren, p, c);
+        }
       }
   function walk(ids: Iterable<string>, graph: typeof up) {
     const result = new Map<string, number>();
@@ -20,7 +30,12 @@ export function connections(tree: Tree, root: string) {
   }
   const ancestors = walk([root], up),
     descendants = walk([root], down),
-    blood = walk(ancestors.keys(), down);
+    lineage = walk([root], birthParents);
+  // В семью без записанных родителей можно добавить братьев и сестёр.
+  for (const f of tree.families)
+    if (!f.parents.length && f.children.some((c) => lineage.has(c)))
+      for (const c of f.children) if (!lineage.has(c)) lineage.set(c, 0);
+  const blood = walk(lineage.keys(), birthChildren);
   ancestors.delete(root);
   descendants.delete(root);
   return { ancestors, descendants, blood, up };

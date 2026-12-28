@@ -12,6 +12,8 @@ try {
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
   const click = (label) => p.getByText(label, { exact: true }).first().click();
+  const chooser = p.getByRole("dialog", { name: "Добавить родственника" });
+  const choice = (name) => chooser.getByRole("button", { name, exact: true });
   await p.goto("http://127.0.0.1:4191");
   await p.locator(".person").first().waitFor();
   const input =
@@ -58,8 +60,8 @@ try {
   }
   await father.click();
   await click("Родственник");
-  await p.getByLabel("Связь с персоной").selectOption("Супруги");
-  await click("Женский");
+  await choice("Жена или партнёрша").click();
+  assert.equal(await p.getByLabel("Связь с персоной").inputValue(), "Супруги");
   await click("Сохранить");
   await p.locator(".person.anonymous").nth(1).waitFor();
   await p.reload();
@@ -173,6 +175,180 @@ try {
   assert.equal(await p.locator(".person").count(), 9);
   assert.equal(await p.locator(".branch-toggle").count(), 0);
   console.log("Сокращённый вид, раскрытие и смена корня проверены");
+  const parentsGed = `0 @I1@ INDI
+1 NAME Андрей /Тестов/
+1 SEX M
+0 @I2@ INDI
+1 NAME Олег /Тестов/
+1 SEX M
+0 @I3@ INDI
+1 NAME Глеб /Тестов/
+1 SEX M
+0 @F1@ FAM
+1 HUSB @I1@
+1 CHIL @I2@
+1 CHIL @I3@
+0 TRLR`;
+  await p.locator("input[hidden]").setInputFiles({
+    name: "parents.ged",
+    buffer: Buffer.from(parentsGed),
+    mimeType: "application/octet-stream",
+  });
+  await click("Заменить дерево");
+  const field = (label) => p.getByLabel(label, { exact: true });
+  const sheet = p.locator("article.sheet");
+  const save = async () => {
+    await click("Сохранить");
+    await sheet.waitFor({ state: "detached" });
+    await p
+      .getByText("Сохранено локально", { exact: true })
+      .first()
+      .waitFor({ state: "attached" });
+  };
+  await card("Олег").locator(".person").click();
+  await click("Родственник");
+  await chooser.waitFor();
+  assert.equal(await choice("Отец").count(), 0);
+  assert.match(await chooser.innerText(), /Олег/);
+  await choice("Мать").click();
+  assert.equal(await p.getByLabel("Связь с персоной").inputValue(), "Родитель");
+  const spouse = p.locator("select").filter({
+    has: p.locator("option", { hasText: "Не связывать как супругов" }),
+  });
+  assert.equal(await spouse.inputValue(), "");
+  await spouse.selectOption({ index: 1 });
+  assert.equal(await field("Фамилия").inputValue(), "Тестова");
+  await field("Имя").fill("Вера");
+  await field("Фамилия").fill("Летова");
+  await save();
+  await p.reload();
+  await card("Вера").locator(".person").click();
+  await click("Семья");
+  assert.match(await sheet.innerText(), /Андрей/);
+  assert.match(await sheet.innerText(), /Олег/);
+  assert.doesNotMatch(await sheet.innerText(), /Глеб/);
+  await sheet
+    .locator(".block")
+    .filter({ hasText: "Дети" })
+    .getByText("Добавить")
+    .click();
+  await choice("Сын").click();
+  assert.equal(await field("Фамилия").inputValue(), "Тестов");
+  assert.equal(await field("Отчество").inputValue(), "Андреевич");
+  assert.equal(await field("Девичья фамилия").inputValue(), "");
+  await click("Женский");
+  assert.equal(await field("Фамилия").inputValue(), "Тестова");
+  assert.equal(await field("Отчество").inputValue(), "Андреевна");
+  assert.equal(await field("Девичья фамилия").inputValue(), "Тестова");
+  await field("Фамилия").fill("Лунная");
+  const auto = p.getByLabel("Подставлять фамилию и отчество");
+  await auto.uncheck();
+  assert.equal(await field("Фамилия").inputValue(), "Лунная");
+  assert.equal(await field("Отчество").inputValue(), "");
+  assert.equal(await field("Девичья фамилия").inputValue(), "");
+  await auto.check();
+  await p.getByLabel("Второй родитель").selectOption("");
+  assert.equal(await field("Фамилия").inputValue(), "Лунная");
+  assert.equal(await field("Девичья фамилия").inputValue(), "Летова");
+  assert.equal(await field("Отчество").inputValue(), "");
+  await p.getByLabel("Второй родитель").selectOption({ index: 1 });
+  await field("Имя").fill("Нина");
+  await save();
+  await card("Нина").waitFor();
+  assert.match(await card("Нина").innerText(), /Лунная/);
+  await card("Глеб").locator(".person").click();
+  await click("Родственник");
+  await choice("Мать").click();
+  await field("Имя").fill("Мария");
+  await save();
+  await p.reload();
+  await card("Глеб").locator(".person").click();
+  await click("Семья");
+  const parents = sheet.locator(".block").filter({ hasText: "Родители" });
+  assert.match(await parents.innerText(), /Андрей/);
+  assert.match(await parents.innerText(), /Мария/);
+  assert.doesNotMatch(await parents.innerText(), /Добавить/);
+  await parents.getByText(/Мария/).click();
+  await click("Семья");
+  assert.doesNotMatch(await sheet.innerText(), /Андрей/);
+  console.log(
+    "Проверены автоподстановка, ручные правки и выбор супруга при добавлении родителя",
+  );
+  await p.keyboard.press("Escape");
+  await p.locator("input[hidden]").setInputFiles({
+    name: "single.ged",
+    buffer: Buffer.from("0 @I1@ INDI\n1 NAME Артём /Летов/\n1 SEX M\n0 TRLR"),
+    mimeType: "application/octet-stream",
+  });
+  await click("Заменить дерево");
+  const add = card("Артём").getByTitle("Добавить родственника");
+  await add.click();
+  await chooser.waitFor();
+  assert.equal(await sheet.count(), 0);
+  for (const role of [
+    "Отец",
+    "Мать",
+    "Сестра",
+    "Брат",
+    "Сын",
+    "Дочь",
+    "Жена или партнёрша",
+  ])
+    assert.equal(await choice(role).count(), 1);
+  assert.equal(await choice("Приёмный сын").count(), 0);
+  await choice("Отмена").click();
+  assert.equal(await p.locator(".person").count(), 1);
+  await add.click();
+  await choice("Сестра").click();
+  assert.equal(
+    await p.getByLabel("Связь с персоной").inputValue(),
+    "Брат или сестра",
+  );
+  assert.equal(await field("Фамилия").inputValue(), "Летова");
+  await field("Имя").fill("Лада");
+  await save();
+  await p.reload();
+  await card("Лада").waitFor();
+  assert.equal(await card("Лада").locator("em").innerText(), "Сестра");
+  assert.equal(await p.locator(".person").count(), 2);
+  assert.equal(await p.locator(".heart").count(), 0);
+  assert.ok((await p.locator(".edges path").count()) > 0);
+  await p.setViewportSize({ width: 390, height: 700 });
+  await p.getByTitle("Тёмная тема").click();
+  await add.click();
+  await choice("Ещё").click();
+  assert.ok(
+    await chooser.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+  );
+  for (const role of [
+    "Приёмная мать",
+    "Приёмный отец",
+    "Приёмный сын",
+    "Приёмная дочь",
+  ])
+    assert.equal(await choice(role).count(), 1);
+  await choice("Приёмная дочь").click();
+  assert.equal(
+    await p.getByLabel("Связь с персоной").inputValue(),
+    "Приёмный ребёнок",
+  );
+  assert.equal(
+    await sheet
+      .getByRole("button", { name: "Женский" })
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+  await field("Имя").fill("Таисия");
+  await save();
+  await p.reload();
+  await card("Таисия").waitFor();
+  assert.equal(await card("Таисия").locator("em").innerText(), "Приёмная дочь");
+  await card("Таисия").locator(".person").click();
+  await click("Семья");
+  assert.match(await sheet.innerText(), /Приёмный отец/);
+  console.log(
+    "Проверены выбор родства, отмена, братья и сёстры без родителей и приёмная семья",
+  );
   assert.deepEqual(errors, []);
   console.log("Пунктирные карточки, линии, прокрутка и списки проверены");
 } finally {

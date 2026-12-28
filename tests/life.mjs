@@ -49,7 +49,8 @@ try {
   await p.locator(".collection img").first().waitFor();
   assert.equal(await p.locator("article").count(), 0);
   await nav("Документы");
-  await p.locator(".collection").waitFor();
+  await p.getByText("Здесь пока нет файлов.", { exact: false }).waitFor();
+  assert.equal(await p.locator(".archive .asset, .archive .folder").count(), 0);
   await nav("Дерево");
   for (const format of ["PNG", "JPEG"]) {
     const bytes = await save("Дерево в " + format);
@@ -68,6 +69,56 @@ try {
   await p.waitForFunction(
     () => document.querySelectorAll(".person").length === 1,
   );
+  // Сравниваем пиксели сохранённой карточки с лентой на экране.
+  // Для одного человека экспорт идёт в масштабе 2:1, со сдвигом на 12 px вниз.
+  async function checkRibbon(format, dark, visible = true) {
+    const bytes = await save("Дерево в " + format);
+    const color = dark ? [150, 164, 159] : [72, 67, 63];
+    const samples = await p.locator(".person").evaluate(
+      async (card, { data, color }) => {
+        const img = await createImageBitmap(new Blob([data]));
+        const ctx = document.createElement("canvas").getContext("2d");
+        const x = img.width / 2 - card.offsetWidth + 4;
+        const y = img.height / 2 + 24 - card.offsetHeight + 4;
+        ctx.drawImage(img, -x, -y);
+        img.close();
+        const path = card.querySelector(".ribbon path");
+        const matches = (i, j) => {
+          const pixel = ctx.getImageData(i * 2, j * 2, 1, 1).data;
+          // Допуск на сжатие JPEG.
+          return color.every((c, k) => Math.abs(pixel[k] - c) < 18);
+        };
+        return {
+          fill: path && getComputedStyle(path).fill,
+          band: [1, 6, 12, 17, 22].map((i) => matches(i, 23 - i)),
+          outside: [matches(9, 9), matches(15, 15)],
+        };
+      },
+      { data: new Uint8Array(bytes), color },
+    );
+    assert.equal(
+      samples.fill,
+      visible ? "rgb(" + color.join(", ") + ")" : null,
+    );
+    assert.deepEqual(samples.band, Array(5).fill(visible), format);
+    assert.deepEqual(samples.outside, [false, false], format);
+  }
+  for (const format of ["PNG", "JPEG"]) await checkRibbon(format, false);
+  await nav("Тёмная тема");
+  await click("Вид дерева");
+  await p.getByLabel("Горизонтальный вид карточки").check();
+  await p.keyboard.press("Escape");
+  for (const format of ["PNG", "JPEG"]) await checkRibbon(format, true);
+  await click("Вид дерева");
+  const ribbon = p.getByLabel("Ленточка для тех, кто уже не с нами");
+  await ribbon.uncheck();
+  await p.keyboard.press("Escape");
+  await checkRibbon("PNG", true, false);
+  await click("Вид дерева");
+  await ribbon.check();
+  await p.getByLabel("Горизонтальный вид карточки").uncheck();
+  await p.keyboard.press("Escape");
+  await nav("Светлая тема");
   await nav("Проблемы");
   await p.locator(".issue").first().click();
   await p

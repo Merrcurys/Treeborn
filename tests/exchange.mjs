@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "vite";
 import { readFile } from "node:fs/promises";
-import { zipSync, strToU8 } from "fflate";
+import { zipSync, unzipSync, strFromU8, strToU8 } from "fflate";
 const server = await createServer({
   configFile: false,
   server: { middlewareMode: true, hmr: false, watch: null },
@@ -77,12 +77,60 @@ try {
   });
   assert.equal(displayName({ name: "Анна Ильинична" }, false), "Анна");
   assert.equal(displayName({ name: "Анна Мария" }, false), "Анна Мария");
+  const { surnameFor, patronymicFor, nameSuggestions } =
+    await server.ssrLoadModule("/src/names.ts");
+  for (const [man, woman] of [
+    ["Соловьёв", "Соловьёва"],
+    ["Толстой", "Толстая"],
+    ["Осенний", "Осенняя"],
+    ["Седых", "Седых"],
+    ["Шевченко", "Шевченко"],
+    ["СМИРНОВ", "СМИРНОВА"],
+    ["Иванов-Морской", "Иванова-Морская"],
+    ["Белый", "Белая"],
+    ["Ильин", "Ильина"],
+  ]) {
+    assert.equal(surnameFor(man, "F"), woman);
+    assert.equal(surnameFor(woman, "M"), man);
+  }
+  for (const [name, son, daughter] of [
+    ["Павел", "Павлович", "Павловна"],
+    ["Никита", "Никитич", "Никитична"],
+    ["Сергей", "Сергеевич", "Сергеевна"],
+    ["Игорь", "Игоревич", "Игоревна"],
+    ["Лев", "Львович", "Львовна"],
+    ["Андрей Петрович", "Андреевич", "Андреевна"],
+    ["Илья", "Ильич", "Ильинична"],
+    ["Дмитрий", "Дмитриевич", "Дмитриевна"],
+    ["Юрий", "Юрьевич", "Юрьевна"],
+    ["Иван", "Иванович", "Ивановна"],
+    ["Пётр", "Петрович", "Петровна"],
+    ["?", "", ""],
+  ]) {
+    assert.equal(patronymicFor(name, "M"), son);
+    assert.equal(patronymicFor(name, "F"), daughter);
+  }
+  const mother = { name: "Анна", sex: "F", last: "Смирнова" };
+  assert.deepEqual(nameSuggestions("Ребёнок", "M", mother), {
+    last: "Смирнов",
+    maiden: "",
+    patronymic: "",
+  });
+  assert.deepEqual(
+    nameSuggestions("Ребёнок", "F", mother, {
+      name: "Лев",
+      sex: "M",
+      last: "Иванов",
+    }),
+    { last: "Иванова", maiden: "Иванова", patronymic: "Львовна" },
+  );
   const names = parseGed(
     "0 @I1@ INDI\n1 NAME Анна Ильинична /Тестова/\n2 GIVN Анна\n1 SEX X\n0 @I2@ INDI\n1 NAME Лев /Тестов/\n2 _PATRONYMIC Никитич\n0 TRLR",
     "names",
   );
   assert.equal(names.people[0].patronymic, "Ильинична");
   assert.equal(full(names.people[1]), "Лев Никитич Тестов");
+  names.people[0].maiden = names.people[0].last;
   for (const person of names.people) {
     const form = profile(person, names);
     person.patronymic = "Примеров" + (person === names.people[0] ? "на" : "ич");
@@ -91,6 +139,7 @@ try {
   for (const version of ["5.5.1", "7.0"]) {
     const result = parseGed(ged(names, version), "names");
     assert.equal(result.people[0].name, "Анна");
+    assert.equal(result.people[0].maiden, "Тестова");
     assert.equal(result.people[0].patronymic, "Примеровна");
     assert.equal(result.people[0].sex, "X");
     assert.equal(full(result.people[1]), "Лев Примерович Тестов");
@@ -321,8 +370,8 @@ try {
         JSON.stringify(restored.records) === JSON.stringify(tree.records),
       );
       for (const [i, p] of tree.people.entries())
-        for (const [j, f] of p.files.entries()) {
-          const r = restored.people[i].files[j];
+        for (const [j, { file: f }] of p.files.entries()) {
+          const r = restored.people[i].files[j].file;
           assert.equal(f.name, r.name);
           assert.equal(f.type, r.type);
           assert.deepEqual(await f.arrayBuffer(), await r.arrayBuffer());
@@ -331,6 +380,93 @@ try {
     console.log("Проверены GEDCOM 5.5.1 и 7.0, ZIP и SQLite");
   }
   await check(t);
+  const { linkRelative, parentsOf } =
+    await server.ssrLoadModule("/src/relatives.ts");
+  const { kinship } = await server.ssrLoadModule("/src/kinship.ts");
+  const { connections } = await server.ssrLoadModule("/src/events.ts");
+  const familyTree = parseGed(
+    "0 @I1@ INDI\n1 NAME Сергей\n1 SEX M\n0 @I2@ INDI\n1 NAME Юлия\n1 SEX F\n0 @I3@ INDI\n1 NAME Глеб\n1 SEX M\n0 @I4@ INDI\n1 NAME Инна\n1 SEX F\n0 @I5@ INDI\n1 NAME Марк\n1 SEX M\n0 TRLR",
+    "Семья",
+  );
+  const [father, daughter, brother, adoptedDaughter, adoptiveFather] =
+    familyTree.people;
+  linkRelative(familyTree, father, daughter, "Ребёнок", "");
+  linkRelative(familyTree, daughter, brother, "Брат или сестра", "");
+  linkRelative(familyTree, father, adoptedDaughter, "Приёмный ребёнок", "");
+  linkRelative(familyTree, daughter, adoptiveFather, "Приёмный родитель", "");
+  assert.deepEqual(parentsOf(familyTree, daughter, false), [father]);
+  assert.deepEqual(parentsOf(familyTree, daughter, true), [adoptiveFather]);
+  assert.deepEqual(parentsOf(familyTree, brother, false), [father]);
+  assert.equal(
+    kinship(familyTree, father.id).get(adoptedDaughter.id),
+    "Приёмная дочь",
+  );
+  assert.equal(
+    kinship(familyTree, daughter.id).get(adoptiveFather.id),
+    "Приёмный отец",
+  );
+  const blood = connections(familyTree, daughter.id).blood;
+  assert.ok(
+    blood.has(brother.id) &&
+      !blood.has(adoptiveFather.id) &&
+      !blood.has(adoptedDaughter.id),
+  );
+  for (const version of ["5.5.1", "7.0"]) {
+    const text = ged(familyTree, version);
+    assert.equal(
+      text.split(version === "7.0" ? "2 PEDI ADOPTED" : "2 PEDI adopted")
+        .length,
+      3,
+    );
+    const restored = parseGed(text, "Семья");
+    assert.equal(
+      kinship(restored, daughter.id).get(adoptiveFather.id),
+      "Приёмный отец",
+    );
+  }
+  await check(familyTree);
+
+  const { applyFile, upgradeFiles, mediaIndex } =
+    await server.ssrLoadModule("/src/media.ts");
+  const { avatarFile } = await server.ssrLoadModule("/src/tree.ts");
+  const shared = await read(file(await archive(t), "zip"));
+  const [one, two] = shared.people;
+  const item = one.files[0];
+  const ids = [one.id, two.id];
+  applyFile(shared, { item, ids });
+  one.portrait = { id: item.id, x: 0.1, y: 0.4, zoom: 2 };
+  two.portrait = { id: item.id, x: 0.8, y: 0.6, zoom: 3 };
+  assert.equal(avatarFile(one), avatarFile(two));
+  assert.equal(summary(shared).Файлы, 1);
+  assert.equal(mediaIndex(shared).get(item.id).people.length, 2);
+  await check(shared);
+  applyFile(shared, { item: { ...item, document: true }, ids });
+  assert.equal(avatarFile(two), item.file);
+  await check(shared);
+  const merged = merge(shared, shared, {});
+  assert.equal(mediaIndex(merged).size, 2);
+  assert.equal(merged.people[2].portrait.id, merged.people[3].files[0].id);
+  assert.notEqual(merged.people[2].portrait.id, item.id);
+
+  const old = unzipSync(await archive(t));
+  const previous = JSON.parse(strFromU8(old["tree.json"]));
+  delete previous.people[0].portrait;
+  delete previous.people[0].files[0].id;
+  delete previous.people[0].files[0].document;
+  old["tree.json"] = strToU8(JSON.stringify(previous));
+  const legacy = await read(file(zipSync(old), "zip"));
+  assert.equal(avatarFile(legacy.people[0]).name, image.name);
+  legacy.people[0].files = [image];
+  delete legacy.people[0].portrait;
+  assert.equal(avatarFile(upgradeFiles(legacy).people[0]), image);
+  const corrupt = unzipSync(await archive(shared));
+  const bad = JSON.parse(strFromU8(corrupt["tree.json"]));
+  bad.people[0].portrait.zoom = -1;
+  corrupt["tree.json"] = strToU8(JSON.stringify(bad));
+  await assert.rejects(read(file(zipSync(corrupt), "zip")), /кадрирования/);
+  console.log(
+    "Проверены общие вложения, старые деревья и индивидуальные кадры",
+  );
   if (process.argv[2]) {
     const bytes = await readFile(process.argv[2]);
     const tree = await read(file(bytes));

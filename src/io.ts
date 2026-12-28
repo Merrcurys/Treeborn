@@ -1,5 +1,9 @@
 import {
   blank,
+  attachment,
+  centered,
+  photo,
+  type Attachment,
   type Tree,
   type RecordNode as N,
   type Site,
@@ -26,14 +30,37 @@ export async function download(file: File) {
 }
 
 const limit = 512 * 1024 * 1024;
-type Ref = { path: string; name: string; type: string; modified: number };
+type Ref = {
+  path: string;
+  name: string;
+  type: string;
+  modified: number;
+  id?: string;
+  document?: boolean;
+};
 async function pack(t: Tree) {
   const entries: Storage = {};
-  async function store(f: File, folder: string, i: number) {
+  const stored = new Map<string, Ref>();
+  async function store(
+    { id, file: f, document }: Attachment,
+    folder: string,
+    i: number,
+  ) {
+    const existing = stored.get(id);
+    if (existing) return existing;
     const path =
       "media/" + folder + "/" + i + "-" + f.name.replace(/[\\/:]/g, "_");
+    const ref = {
+      id,
+      document,
+      path,
+      name: f.name,
+      type: f.type,
+      modified: f.lastModified,
+    };
+    stored.set(id, ref);
     entries[path] = new Uint8Array(await f.arrayBuffer());
-    return { path, name: f.name, type: f.type, modified: f.lastModified };
+    return ref;
   }
   const people = await Promise.all(
     t.people.map(async (p, i) => ({
@@ -78,13 +105,37 @@ function unpack(entries: Storage): Tree {
     typeof t.title !== "string"
   )
     throw Error("Неверный формат дерева");
-  function restore({ path, name, type, modified }: Ref) {
+  const stored = new Map<string, { item: Attachment; path: string }>();
+  function restore({ id, document, path, name, type, modified }: Ref) {
     if (!Object.hasOwn(entries, path) || !path.startsWith("media/"))
       throw Error("Нет вложения " + name);
-    return new File([new Uint8Array(entries[path])], name, {
+    if (
+      id !== undefined &&
+      (typeof id !== "string" ||
+        !/^[\da-f-]{36}$/i.test(id) ||
+        typeof document !== "boolean")
+    )
+      throw Error("Некорректное описание вложения");
+    const existing = id && stored.get(id);
+    if (existing) {
+      if (
+        existing.path !== path ||
+        existing.item.document !== document ||
+        existing.item.file.name !== name ||
+        existing.item.file.type !== type
+      )
+        throw Error("Не совпадают сведения об общем файле");
+      return existing.item;
+    }
+    const file = new File([new Uint8Array(entries[path])], name, {
       type,
       lastModified: modified,
     });
+    if (!id) return attachment(file);
+    if (!document && !photo(file)) throw Error("Неверный тип фотографии");
+    const item = { id, file, document: !!document };
+    stored.set(id, { item, path });
+    return item;
   }
   const ids = new Set<string>();
   for (const p of t.people) {
@@ -104,7 +155,26 @@ function unpack(entries: Storage): Tree {
       throw Error("Ошибка данных человека");
     ids.add(p.id);
     validateSites(p.sites);
-    p.files = (p.files as unknown as Ref[]).map(restore);
+    const refs = p.files as unknown as Ref[];
+    p.files = refs.map(restore);
+    if (new Set(p.files.map((a) => a.id)).size !== p.files.length)
+      throw Error("Повторная привязка файла");
+    const first = p.files.find((a) => !a.document);
+    if (first && refs.every((r) => !r.id)) p.portrait = centered(first.id);
+    const crop = p.portrait;
+    if (
+      crop !== undefined &&
+      (!crop ||
+        !p.files.some((a) => a.id === crop.id && photo(a.file)) ||
+        ![crop.x, crop.y, crop.zoom].every(Number.isFinite) ||
+        crop.x < 0 ||
+        crop.x > 1 ||
+        crop.y < 0 ||
+        crop.y > 1 ||
+        crop.zoom < 1 ||
+        crop.zoom > 8)
+    )
+      throw Error("Ошибка кадрирования аватара");
   }
   t.linkedFiles = Object.fromEntries(
     Object.entries(raw.linkedFiles ?? {}).map(([k, v]) => [
@@ -151,6 +221,19 @@ async function verify(t: Tree, entries: Storage, original: Storage) {
   const restored = unpack(entries);
   if (JSON.stringify(summary(t)) !== JSON.stringify(summary(restored)))
     throw Error("Количество записей после восстановления не совпало");
+  for (const [i, p] of t.people.entries()) {
+    const restoredPerson = restored.people[i];
+    if (
+      JSON.stringify(p.portrait) !== JSON.stringify(restoredPerson.portrait) ||
+      p.files.length !== restoredPerson.files.length ||
+      p.files.some(
+        (a, j) =>
+          a.id !== restoredPerson.files[j].id ||
+          a.document !== restoredPerson.files[j].document,
+      )
+    )
+      throw Error("При восстановлении изменились связи файлов");
+  }
   for (const [key, bytes] of Object.entries(original)) {
     if (key === "tree.json") continue;
     const saved = entries[key];
@@ -213,7 +296,7 @@ function filesOf(nodes: N[]) {
 export function linkMedia(t: Tree, files: File[], entries?: Storage) {
   const nodes = records(t),
     refs = filesOf(nodes),
-    found = new Map<string, File>();
+    found = new Map<string, Attachment>();
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const used = new Set<string>();
   for (const path of refs) {
@@ -223,7 +306,7 @@ export function linkMedia(t: Tree, files: File[], entries?: Storage) {
       choices.length === 1 &&
       [...refs].filter((v) => filename(v) === name).length === 1
     )
-      found.set(path, choices[0]);
+      found.set(path, attachment(choices[0]));
     if (!entries) continue;
     let key = path.replace(/\\/g, "/").replace(/^\.\//, "");
     try {
@@ -242,9 +325,11 @@ export function linkMedia(t: Tree, files: File[], entries?: Storage) {
     };
     found.set(
       path,
-      new File([new Uint8Array(entries[key])], key.split("/").pop()!, {
-        type: type[name.split(".").pop()!] || "",
-      }),
+      attachment(
+        new File([new Uint8Array(entries[key])], key.split("/").pop()!, {
+          type: type[name.split(".").pop()!] || "",
+        }),
+      ),
     );
   }
   t.people.forEach((p, i) => {
@@ -259,6 +344,7 @@ export function linkMedia(t: Tree, files: File[], entries?: Storage) {
       const f = found.get(path);
       if (f) {
         p.files.push(f);
+        if (!p.portrait && !f.document) p.portrait = centered(f.id);
         used.add(path);
       }
     }

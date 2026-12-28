@@ -22,6 +22,18 @@ try {
       n,
     );
   await wait(14);
+  const transfer = page.getByRole("button", { name: "Импорт и экспорт" });
+  const imports = page.getByRole("group", { name: "Импорт", exact: true });
+  const exports = page.getByRole("group", { name: "Экспорт", exact: true });
+  await transfer.click();
+  await imports.waitFor();
+  assert.equal(await imports.getByRole("button").count(), 1);
+  assert.equal(await exports.getByRole("button").count(), 6);
+  assert.ok((await imports.boundingBox()).y < (await exports.boundingBox()).y);
+  const chooser = page.waitForEvent("filechooser");
+  await imports.getByRole("button", { name: /Открыть GEDCOM/ }).click();
+  await chooser;
+  await imports.waitFor({ state: "detached" });
   const pick = async (name, buffer) => {
     await page
       .locator("input[hidden]")
@@ -58,8 +70,26 @@ try {
   await click("Заменить дерево");
   await wait(14);
   assert.equal(await page.locator(".person img").count(), 14);
-  await page.getByTitle("Импорт и экспорт").click();
-  await click("Восстановить резервную копию");
+  await page.setViewportSize({ width: 360, height: 410 });
+  await page.getByTitle("Тёмная тема").click();
+  await transfer.click();
+  const menu = page.locator(".menu.file");
+  assert.ok(
+    await menu.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return (
+        box.left >= 0 &&
+        box.right <= innerWidth &&
+        box.bottom <= innerHeight &&
+        el.scrollWidth <= el.clientWidth
+      );
+    }),
+  );
+  assert.equal(await imports.getByRole("button").count(), 2);
+  await imports
+    .getByRole("button", { name: "Восстановить резервную копию" })
+    .click();
+  await page.setViewportSize({ width: 1150, height: 770 });
   await click("Восстановить копию");
   await wait(1);
   await page.reload();

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { full, photo, year, type Tree } from "./tree";
+  import { full, year, type Tree } from "./tree";
   import { connections, eventDate } from "./events";
   import { filterTree } from "./view";
   import {
@@ -117,7 +117,7 @@
     ["Занятие", people.filter((p) => p.job).length, people.length],
     [
       "Фотография",
-      people.filter((p) => p.files.some(photo)).length,
+      people.filter((p) => p.files.some((a) => !a.document)).length,
       people.length,
     ],
     ["Заметки", people.filter((p) => p.note).length, people.length],

@@ -2,12 +2,20 @@
   import Suggestions from "./Suggestions.svelte";
   import { IdCard, HeartPulse } from "@lucide/svelte";
   import { sexText, type Person } from "./tree";
+  import type { NameField } from "./names";
   import type { Profile } from "./facts";
   import { first, node } from "./gedcom";
   let {
     draft = $bindable(),
     form = $bindable(),
-  }: { draft: Person; form: Profile } = $props();
+    onManual,
+    onSex,
+  }: {
+    draft: Person;
+    form: Profile;
+    onManual: (field: NameField) => void;
+    onSex: (code: string) => void;
+  } = $props();
   const faiths = [
     "Православие",
     "Римско-католическая",
@@ -32,8 +40,15 @@
   <h3><IdCard />Основные данные</h3>
   <div class="pair">
     <label>Имя<input autocomplete="off" bind:value={draft.name} /></label>
-    <label>Фамилия<input bind:value={draft.last} /></label>
-    <label>Отчество<input bind:value={draft.patronymic} /></label>
+    <label>
+      Фамилия<input oninput={() => onManual("last")} bind:value={draft.last} />
+    </label>
+    <label>
+      Отчество<input
+        oninput={() => onManual("patronymic")}
+        bind:value={draft.patronymic}
+      />
+    </label>
     <label>Обиходное имя<input bind:value={form.nick} /></label>
   </div>
   <fieldset>
@@ -44,7 +59,7 @@
           type="button"
           aria-pressed={(["M", "F"].includes(draft.sex) ? draft.sex : "U") ===
             code}
-          onclick={() => (draft.sex = code)}
+          onclick={() => onSex(code)}
         >
           {sexText(code)}
         </button>
@@ -57,7 +72,12 @@
       options={faiths}
       bind:value={form.faith}
     />
-    <label>Девичья фамилия<input bind:value={draft.maiden} /></label>
+    <label>
+      Девичья фамилия<input
+        oninput={() => onManual("maiden")}
+        bind:value={draft.maiden}
+      />
+    </label>
   </div>
   <div class="flags">
     <label class="unknown">

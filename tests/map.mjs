@@ -82,7 +82,7 @@ try {
   await click("Дерево");
   await click("Импорт и экспорт");
   const event = page.waitForEvent("download");
-  await click("GEDCOM без вложений");
+  await click("GEDCOM 5.5.1 без вложений");
   const output = await readFile(await (await event).path(), "utf8");
   assert.equal(count(output, /^2 PLAC /gm), expected + 1);
   assert.equal(

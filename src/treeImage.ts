@@ -1,7 +1,13 @@
 import { restriction } from "./facts";
 import type { layout } from "./layout";
-import { photo } from "./tree";
-import { defaults, displayName, cardDates, maidenLine } from "./view";
+import { avatarFile } from "./tree";
+import {
+  defaults,
+  displayName,
+  cardDates,
+  maidenLine,
+  memorialRibbon,
+} from "./view";
 export async function treeImage(
   graph: ReturnType<typeof layout>,
   placeholders: Map<string, string>,
@@ -69,17 +75,27 @@ export async function treeImage(
     ctx.font = "22px Arial";
     ctx.fillText("♥", a.x * sx, a.y * sy);
   }
+  const ribbon = new Path2D(memorialRibbon.path);
+  const width = view.horizontal ? 286 : 190,
+    height = view.horizontal ? 132 : 190;
+  // В CSS рамка входит в размер карточки, а Canvas обводит по центру пути.
+  const border = 2,
+    inset = border / 2;
   for (const { p, x, y } of graph.nodes) {
     ctx.save();
     ctx.translate(x * sx, y * sy);
-    const width = view.horizontal ? 286 : 190,
-      height = view.horizontal ? 132 : 190;
     ctx.beginPath();
-    ctx.roundRect(-width / 2, -height / 2, width, height, 13);
+    ctx.roundRect(
+      -width / 2 + inset,
+      -height / 2 + inset,
+      width - border,
+      height - border,
+      12 - inset,
+    );
     ctx.fillStyle = dark ? "#222f30" : "white";
     ctx.fill();
     ctx.strokeStyle = stroke;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = border;
     const placeholder = placeholders.get(p.id)?.split("\n");
     if (placeholder && !restriction(p.record)) ctx.setLineDash([6, 4]);
     ctx.stroke();
@@ -92,14 +108,13 @@ export async function treeImage(
       continue;
     }
     if (view.ribbon && p.died) {
-      ctx.beginPath();
-      ctx.moveTo(-width / 2 + 4, -height / 2 + 31);
-      ctx.lineTo(-width / 2 + 31, -height / 2 + 4);
-      ctx.strokeStyle = "#111";
-      ctx.lineWidth = 6;
-      ctx.stroke();
+      ctx.save();
+      ctx.translate(-width / 2 + border, -height / 2 + border);
+      ctx.fillStyle = memorialRibbon.color(dark);
+      ctx.fill(ribbon);
+      ctx.restore();
     }
-    const f = view.avatars && p.files.find(photo);
+    const f = view.avatars && avatarFile(p);
     let portrait = false;
     if (f) {
       try {
@@ -109,11 +124,12 @@ export async function treeImage(
         ctx.beginPath();
         ctx.arc(0, 0, 39, 0, Math.PI * 2);
         ctx.clip();
-        const s = Math.min(img.width, img.height);
+        const crop = p.portrait!;
+        const s = Math.min(img.width, img.height) / crop.zoom;
         ctx.drawImage(
           img,
-          (img.width - s) / 2,
-          (img.height - s) / 2,
+          (img.width - s) * crop.x,
+          (img.height - s) * crop.y,
           s,
           s,
           -39,

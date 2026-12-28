@@ -95,6 +95,8 @@ export function parseRecords(data: string) {
     let v = m[4] ?? "";
     v = v7 ? v.replace(/^@@/, "@") : v.replace(/@@/g, "@");
     if (v7 && tag === "RESN") v = v.toLowerCase();
+    if (tag === "PEDI" && /^(adopted|birth|foster|sealing|other)$/i.test(v))
+      v = v.toLowerCase();
     if (v7 && tag === "LANG") v = legacy(languages, v);
     if (v7 && tag === "FORM" && parent?.tag === "FILE") v = legacy(formats, v);
     stack.length = level;
@@ -159,7 +161,7 @@ function nameOf(n: N) {
   return {
     ...parts,
     last,
-    maiden: birth && birth !== last ? birth : "",
+    maiden: val(name, "_MAIDEN") || (birth && birth !== last ? birth : ""),
   };
 }
 const directNote = (r: N) => all(r, "NOTE").find((c) => !pointer(c.value));
@@ -300,7 +302,8 @@ export function individual(p: Person) {
         p.patronymic,
       );
     patch(name, "SURN", p.maiden || p.last);
-    patch(name, "_MARNM", p.maiden ? p.last : "");
+    patch(name, "_MARNM", p.maiden && p.maiden !== p.last ? p.last : "");
+    patch(name, "_MAIDEN", p.maiden && p.maiden === p.last ? p.maiden : "");
   }
   if ((val(n, "SEX") || "U") !== p.sex || !p.record) patch(n, "SEX", p.sex);
   for (const kind of ["BIRT", "DEAT"] as const) {
@@ -451,9 +454,10 @@ export function summary(t: Tree) {
       (counts.SOUR || 0) -
       (t.records?.filter((n) => n.tag === "SOUR").length || 0),
     "Ссылки на файлы": counts.FILE || 0,
-    Файлы:
-      t.people.reduce((a, p) => a + p.files.length, 0) +
-      Object.keys(t.linkedFiles ?? {}).length,
+    Файлы: new Set([
+      ...t.people.flatMap((p) => p.files.map((a) => a.id)),
+      ...Object.values(t.linkedFiles ?? {}).map((a) => a.id),
+    ]).size,
   };
 }
 function writeNode(
@@ -468,6 +472,12 @@ function writeNode(
   const prefix = depth + " " + (n.id ? n.id + " " : "") + tag;
   let payload = n.value;
   if (v7 && tag === "RESN") payload = payload.toUpperCase();
+  if (
+    v7 &&
+    tag === "PEDI" &&
+    /^(adopted|birth|foster|sealing|other)$/.test(payload)
+  )
+    payload = payload.toUpperCase();
   if (v7 && tag === "LANG" && Object.hasOwn(languages, payload))
     payload = languages[payload];
   if (
@@ -569,6 +579,7 @@ export function details(t: Tree, p: Person) {
     _PATR: "Отчество",
     _PATRONYMIC: "Отчество",
     _MARNM: "Фамилия в браке",
+    _MAIDEN: "Девичья фамилия",
     RELI: "Вероисповедание",
     RESN: "Доступ",
     SEX: "Пол",

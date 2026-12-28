@@ -31,6 +31,9 @@ export type RecordNode = {
   dateText?: string;
   id?: string;
 };
+export type Attachment = { id: string; file: File; document: boolean };
+// x и y — доли доступного сдвига по соответствующей оси.
+export type Crop = { id: string; x: number; y: number; zoom: number };
 export type Person = {
   record?: RecordNode;
   id: string;
@@ -50,7 +53,8 @@ export type Person = {
   deathPoint?: Point;
   sites?: Site[];
   note: string;
-  files: File[];
+  files: Attachment[];
+  portrait?: Crop;
 };
 export type Family = {
   record?: RecordNode;
@@ -62,7 +66,7 @@ export type Tree = {
   root?: string;
   header?: RecordNode;
   records?: RecordNode[];
-  linkedFiles?: Record<string, File>;
+  linkedFiles?: Record<string, Attachment>;
   title: string;
   people: Person[];
   families: Family[];
@@ -82,6 +86,15 @@ export function blank(): Person {
 }
 export const photo = (f: File) =>
   /^image\/(jpeg|png|webp|gif|bmp|avif)$/.test(f.type);
+export function attachment(file: File): Attachment {
+  return { id: crypto.randomUUID(), file, document: !photo(file) };
+}
+export function centered(id: string): Crop {
+  return { id, x: 0.5, y: 0.5, zoom: 1 };
+}
+export function avatarFile(p: Person) {
+  return p.files.find((a) => a.id === p.portrait?.id && photo(a.file))?.file;
+}
 // В старых деревьях имя и отчество объединены. Двойные имена без
 // характерного окончания отчества сохраняем в одном поле.
 export function splitGiven(raw: string, explicit?: string) {
@@ -142,6 +155,9 @@ export async function demo(): Promise<Tree> {
     const blob = await new Promise<Blob>((resolve) =>
       canvas.toBlob((b) => resolve(b!), "image/jpeg", 0.92),
     );
+    const picture = attachment(
+      new File([blob], name + ".jpg", { type: blob.type }),
+    );
     people.push({
       ...blank(),
       id: "I" + i,
@@ -151,7 +167,8 @@ export async function demo(): Promise<Tree> {
       died,
       sex: last.endsWith("а") ? "F" : "M",
       place: i < 6 ? "Ярославль" : "Москва",
-      files: [new File([blob], name + ".jpg", { type: blob.type })],
+      files: [picture],
+      portrait: centered(picture.id),
     });
   }
   return {

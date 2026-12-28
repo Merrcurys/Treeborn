@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { type Snippet, tick } from "svelte";
+  import { type Snippet, tick, onMount } from "svelte";
   import {
     UserRound,
     UsersRound,
@@ -16,11 +16,29 @@
     X,
     Check,
     Paperclip,
+    Crop as CropIcon,
+    UserRoundPlus,
     Download,
     ChevronRight,
     Network,
   } from "@lucide/svelte";
-  import { full, photo, sexText, type Person, type Tree } from "./tree";
+  import {
+    full,
+    photo,
+    sexText,
+    attachment,
+    avatarFile,
+    centered,
+    type Attachment,
+    type Person,
+    type Tree,
+  } from "./tree";
+  import { parentsOf } from "./relatives";
+  import { isAdopted, adoptiveRole } from "./kinship";
+  import { nameSuggestions, type NameField } from "./names";
+  import AvatarCrop from "./AvatarCrop.svelte";
+  import MediaDialog from "./MediaDialog.svelte";
+  import { type FileEdit, type MediaEntry } from "./media";
   import { life, maidenLine } from "./view";
   import {
     closeFamily,
@@ -48,8 +66,9 @@
     isRoot,
     open,
     edit,
+    addRelative,
     close,
-    attach,
+    media,
     avatar,
     url,
     save,
@@ -70,12 +89,13 @@
     personTitle: (p: Person) => string;
     isRoot: boolean;
     open: (p: Person) => void;
-    edit: (p?: Person, rel?: string) => void;
+    edit: (p?: Person) => void;
+    addRelative: (group?: string) => void;
     close: () => void;
-    attach: (list: FileList | null) => void;
+    media: Map<string, MediaEntry>;
     avatar: Snippet<[Person]>;
     url: (f: File) => string;
-    save: () => void;
+    save: (edits: FileEdit[]) => void;
     focus: () => void;
     anchor: () => void;
     remove: () => void;
@@ -93,6 +113,83 @@
   let tab = $state<string>("Обзор");
   let body: HTMLDivElement;
   let family = $derived(closeFamily(tree, current?.id || ""));
+  let parents = $derived(current ? parentsOf(tree, current, false) : []);
+  let adoptive = $derived(current ? parentsOf(tree, current, true) : []);
+  let chosenParents = $derived(
+    relation === "Приёмный родитель" ? adoptive : parents,
+  );
+  let childLink = $derived(
+    relation === "Ребёнок" || relation === "Приёмный ребёнок",
+  );
+  let parentLink = $derived(
+    relation === "Родитель" || relation === "Приёмный родитель",
+  );
+  const selectedRole = $derived.by(() => {
+    if (!creating || !relation) return "";
+    if (relation === "Приёмный родитель" || relation === "Приёмный ребёнок")
+      return adoptiveRole(draft, parentLink);
+    if (!["M", "F"].includes(draft.sex)) return relation;
+    const female = draft.sex === "F";
+    if (childLink) return female ? "Дочь" : "Сын";
+    if (parentLink) return female ? "Мать" : "Отец";
+    if (relation === "Брат или сестра") return female ? "Сестра" : "Брат";
+    return female ? "Жена или партнёрша" : "Муж или партнёр";
+  });
+  function adoption(p: Person) {
+    if (!current) return;
+    if (adoptive.includes(p)) return adoptiveRole(p, true);
+    if (
+      tree.families.some(
+        (f) =>
+          f.parents.includes(current!.id) &&
+          f.children.includes(p.id) &&
+          isAdopted(p, f),
+      )
+    )
+      return adoptiveRole(p, false);
+  }
+  // Карточка пересоздаётся при смене draft.id. Ручной ввод, в том числе
+  // очистка поля, имеет приоритет до закрытия карточки.
+  const manual = new Set<NameField>();
+  let sexChosen = false;
+  let autofill = $state(true);
+  function suggest() {
+    if (!creating || !current) return;
+    const other =
+      relation === "Брат или сестра"
+        ? parents.find((p) => p.sex === "M")
+        : tree.people.find((p) => p.id === partner);
+    const values = nameSuggestions(relation, draft.sex, current, other);
+    for (const key of Object.keys(values) as NameField[]) {
+      if (!manual.has(key)) draft[key] = autofill ? values[key] : "";
+    }
+  }
+  function chooseRelation(value: string) {
+    relation = value;
+    const spouses = family[2].people;
+    partner = childLink && spouses.length === 1 ? spouses[0].id : "";
+    if (!sexChosen) {
+      const known =
+        parentLink && chosenParents.length === 1 ? chosenParents[0].sex : "";
+      draft.sex = known === "M" ? "F" : known === "F" ? "M" : "U";
+    }
+    suggest();
+  }
+  function choosePartner(id: string) {
+    partner = id;
+    suggest();
+  }
+  function chooseSex(code: string) {
+    sexChosen = true;
+    draft.sex = code;
+    suggest();
+  }
+  onMount(() => {
+    if (creating && current) {
+      sexChosen = draft.sex === "F" || draft.sex === "M";
+      chooseRelation(relation);
+    }
+  });
   let dates = $derived(lifeDates(draft.born, draft.died));
   let events = $derived(current ? timeline(current, tree) : []);
   let sources = $derived(
@@ -114,12 +211,46 @@
     ].filter(([_, v]) => v),
   );
 
+  let cropping = $state<Attachment>();
+  let firstCrop = $state(false);
+  let properties = $state<FileEdit>();
+  let sharing = $state<Record<string, string[]>>({});
+  function owners(item: Attachment) {
+    return (
+      sharing[item.id] ?? [
+        draft.id,
+        ...(media.get(item.id)?.people ?? [])
+          .filter((p) => p.id !== draft.id)
+          .map((p) => p.id),
+      ]
+    );
+  }
+  function attach(list: FileList | null) {
+    const added = Array.from(list ?? [], attachment);
+    draft.files = [...draft.files, ...added];
+    const picture = added.find((a) => photo(a.file));
+    if (picture && !avatarFile(draft)) {
+      firstCrop = true;
+      cropping = picture;
+    }
+  }
+  function detach(id: string) {
+    draft.files = draft.files.filter((a) => a.id !== id);
+    if (draft.portrait?.id === id) delete draft.portrait;
+  }
+  function updateFile({ item, ids }: FileEdit) {
+    sharing[item.id] = ids;
+    draft.files = draft.files.map((a) => (a.id === item.id ? item : a));
+    properties = undefined;
+  }
+
   async function select(label: string) {
     tab = label;
     await tick();
     body?.scrollTo(0, 0);
   }
   function changeMode() {
+    sharing = {};
     if (editing) {
       if (current && !creating) open(current);
       else close();
@@ -134,20 +265,72 @@
       <h3><UsersRound />Родство</h3>
       <label>
         Связь с персоной «{personTitle(current)}»
-        <select bind:value={relation}>
+        <select
+          value={relation}
+          onchange={(e) => chooseRelation(e.currentTarget.value)}
+        >
           <option value="">Без связи</option>
-          {#if family[0].add}<option>Родитель</option>{/if}
+          {#if parents.length < 2}<option>Родитель</option>{/if}
+          <option>Брат или сестра</option>
           <option>Ребёнок</option><option>Супруги</option>
+          {#if adoptive.length < 2}<option>Приёмный родитель</option>{/if}
+          <option>Приёмный ребёнок</option>
         </select>
       </label>
-      {#if relation === "Ребёнок" && family[2].people.length}
+      {#if childLink && family[2].people.length}
         <label>
-          Второй родитель<select bind:value={partner}>
+          Второй родитель<select
+            value={partner}
+            onchange={(e) => choosePartner(e.currentTarget.value)}
+          >
             <option value="">Неизвестно</option>
             {#each family[2].people as person}<option value={person.id}>
                 {personTitle(person)}
               </option>{/each}
           </select>
+        </label>
+      {:else if parentLink && chosenParents.length === 1}
+        {const known = $derived(chosenParents[0])}
+        <label>
+          {known.sex === "M"
+            ? "Супруг"
+            : known.sex === "F"
+              ? "Супруга"
+              : "Супруг или супруга"}
+          <select
+            value={partner}
+            onchange={(e) => choosePartner(e.currentTarget.value)}
+          >
+            <option value="">Не связывать как супругов</option>
+            <option value={known.id}>{personTitle(known)}</option>
+          </select>
+        </label>
+        <small>
+          {partner
+            ? "Родители появятся друг у друга в разделе «Супруги»."
+            : "У ребёнка будут указаны оба родителя без супружеской связи."}
+        </small>
+      {/if}
+      {#if relation === "Брат или сестра"}
+        <small>
+          {parents.length
+            ? "Общие родители — " + parents.map(personTitle).join(", ")
+            : "Связь сохранится и без указания родителей."}
+        </small>
+      {/if}
+      {#if relation === "Ребёнок" || relation === "Родитель" || relation === "Брат или сестра"}
+        <label class="unknown">
+          <input
+            type="checkbox"
+            checked={autofill}
+            onchange={(e) => {
+              autofill = e.currentTarget.checked;
+              suggest();
+            }}
+          />
+          {relation !== "Родитель"
+            ? "Подставлять фамилию и отчество при выборе пола"
+            : "Подставлять фамилию при выборе пола"}
         </label>
       {/if}
     </div>
@@ -190,9 +373,11 @@
 >
   <div class="top">
     <div class="identity">
-      {#if full(draft) || draft.files.some(photo)}{@render avatar(
-          draft,
-        )}{:else}<span class="avatar"><UserRound /></span>{/if}
+      {#if full(draft) || avatarFile(draft)}{@render avatar(draft)}{:else}<span
+          class="avatar"
+        >
+          <UserRound />
+        </span>{/if}
       <div class="name">
         <h2>
           {!editing && current
@@ -204,7 +389,7 @@
           {#if !creating && roleLabel}<span>{roleLabel}</span>{/if}
           {#if !editing}<span>{sexText(draft.sex)}</span>{/if}
           {#if dates}<small>{dates}</small>{/if}
-          {#if editing}<small>
+          {#if selectedRole}<span>{selectedRole}</span>{:else if editing}<small>
               {creating ? "Добавление в дерево" : "Редактирование"}
             </small>{/if}
         </div>
@@ -241,7 +426,15 @@
   <form
     onsubmit={(e) => {
       e.preventDefault();
-      if (editing) save();
+      if (editing && !cropping && !properties)
+        save(
+          draft.files
+            .filter(
+              (a) =>
+                sharing[a.id] || media.get(a.id)?.item.document !== a.document,
+            )
+            .map((item) => ({ item, ids: owners(item) })),
+        );
     }}
   >
     <div class="body" bind:this={body}>
@@ -250,21 +443,22 @@
           {#if creating && current}{@render linkFields()}{/if}
           {#if creating && relation && !full(draft)}
             <small>
-              Если имя неизвестно, укажите пол и сохраните карточку. В дереве
-              появится пунктирная рамка и подпись по родству.
+              Если имя неизвестно, оставьте поля ФИО пустыми и сохраните
+              карточку. В дереве появится пунктирная рамка и подпись по родству.
             </small>
           {/if}
-          <PersonalFields bind:draft bind:form />
+          <PersonalFields
+            bind:draft
+            bind:form
+            onManual={(field) => manual.add(field)}
+            onSex={chooseSex}
+          />
         {:else}
           <div class="tools-row">
             <button class="border" type="button" onclick={focus}>
               <Focus />На дереве
             </button>
-            <button
-              class="border"
-              type="button"
-              onclick={() => edit(undefined, "Ребёнок")}
-            >
+            <button class="border" type="button" onclick={() => addRelative()}>
               <Plus />Родственник
             </button>
             {#if !isRoot}<button type="button" onclick={anchor}>
@@ -338,7 +532,7 @@
                   {#if !editing && group.add}<button
                       type="button"
                       class="more"
-                      onclick={() => edit(undefined, group.add)}
+                      onclick={() => addRelative(group.add)}
                     >
                       <Plus />Добавить
                     </button>{/if}
@@ -351,7 +545,9 @@
                     onclick={() => open(p)}
                   >
                     {@render avatar(p)}<span>
-                      {personTitle(p)}{#if life(p)}<small>{life(p)}</small>{/if}
+                      {personTitle(p)}{#if adoption(p)}<small>
+                          {adoption(p)}
+                        </small>{/if}{#if life(p)}<small>{life(p)}</small>{/if}
                     </span>{#if !editing}<ChevronRight />{/if}
                   </button>
                 {:else}<small>Нет записей</small>{/each}
@@ -431,36 +627,70 @@
           {:else}<button type="button" class="border" onclick={changeMode}>
               <Plus />Добавить файлы
             </button>{/if}
-          {#each draft.files as f, i}
-            <div class="row">
-              <button class="file" type="button" onclick={() => viewFile(f)}>
-                {#if photo(f)}<img
-                    class="avatar"
-                    alt=""
-                    src={url(f)}
-                  />{:else}<Download />{/if}{f.name}
-              </button>
-              {#if editing}
-                {#if photo(f) && f !== draft.files.find(photo)}<button
-                    type="button"
-                    onclick={() =>
-                      (draft.files = [
-                        f,
-                        ...draft.files.filter((_, index) => index !== i),
-                      ])}
-                  >
-                    На аватар
-                  </button>{/if}
-                <button
-                  type="button"
-                  title="Убрать"
-                  onclick={() =>
-                    (draft.files = draft.files.filter(
-                      (_, index) => index !== i,
-                    ))}
-                >
-                  <X />
+          {#each draft.files as item (item.id)}
+            {const f = $derived(item.file)}
+            {const currentAvatar = $derived(draft.portrait?.id === item.id)}
+            <div class="attachment">
+              <div class="row">
+                <button class="file" type="button" onclick={() => viewFile(f)}>
+                  {#if photo(f)}<img alt="" src={url(f)} />{:else}<Download
+                    />{/if}
+                  <span>
+                    {f.name}<small>
+                      {item.document ? "Документ" : "Фотография"}{currentAvatar
+                        ? " · Аватар"
+                        : ""} · Связано с людьми — {owners(item).length}
+                    </small>
+                  </span>
                 </button>
+                {#if editing}
+                  <button
+                    type="button"
+                    title="Убрать из этой карточки"
+                    onclick={() => detach(item.id)}
+                  >
+                    <X />
+                  </button>
+                {/if}
+              </div>
+              {#if editing}
+                <div class="file-actions">
+                  {#if photo(f)}
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={item.document}
+                        onchange={(e) =>
+                          updateFile({
+                            item: {
+                              ...item,
+                              document: e.currentTarget.checked,
+                            },
+                            ids: owners(item),
+                          })}
+                      />Документ
+                    </label>
+                    <button
+                      type="button"
+                      onclick={() => {
+                        firstCrop = false;
+                        cropping = item;
+                      }}
+                    >
+                      <CropIcon />{currentAvatar ? "Кадрировать" : "На аватар"}
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    onclick={() => (properties = { item, ids: owners(item) })}
+                  >
+                    <UserRoundPlus />Привязать людей
+                  </button>
+                </div>
+                {#if item.document && photo(f)}<small>
+                    Снимок будет в «Документах» у всех отмеченных людей. Кадр
+                    аватара у каждого свой.
+                  </small>{/if}
               {/if}
             </div>
           {:else}<small>Вложений пока нет.</small>{/each}
@@ -475,6 +705,32 @@
     {/if}
   </form>
 </article>
+
+{#if cropping}
+  <AvatarCrop
+    src={url(cropping.file)}
+    initial={draft.portrait?.id === cropping.id
+      ? draft.portrait
+      : centered(cropping.id)}
+    first={firstCrop}
+    apply={(crop) => {
+      draft.portrait = crop;
+      cropping = undefined;
+    }}
+    cancel={() => (cropping = undefined)}
+  />
+{/if}
+{#if properties}
+  <MediaDialog
+    initial={properties}
+    people={tree.people}
+    title={personTitle}
+    {url}
+    locked={draft}
+    apply={updateFile}
+    close={() => (properties = undefined)}
+  />
+{/if}
 
 {#snippet linkedNotes(extra: boolean)}
   {#if notes.length || !extra}
@@ -725,6 +981,48 @@
     inset: 0;
     height: 100%;
     opacity: 0;
+  }
+  .attachment {
+    border-top: 1px solid var(--stroke);
+    padding-top: 10px;
+    display: grid;
+    gap: 5px;
+  }
+  .file img {
+    width: 52px;
+    height: 52px;
+    object-fit: cover;
+    border-radius: 10px;
+  }
+  .file span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  .file-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    color: var(--accent);
+  }
+  .file-actions :is(button, label) {
+    padding: 8px;
+    border-radius: 10px;
+    background: var(--tint);
+    font-size: 13px;
+  }
+  .file-actions label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+  }
+  .file-actions input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--green);
   }
   .file {
     margin-right: auto;
