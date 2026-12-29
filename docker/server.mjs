@@ -29,6 +29,9 @@ db.exec(`
  CREATE TABLE IF NOT EXISTS sessions(
  token TEXT PRIMARY KEY, user TEXT REFERENCES users(id) ON DELETE CASCADE,
  expires INTEGER NOT NULL, seen INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS admin_profiles(
+ tree TEXT PRIMARY KEY REFERENCES trees(id) ON DELETE CASCADE,
+ person TEXT NOT NULL);
 `);
 const one = (sql, ...args) => db.prepare(sql).get(...args);
 const run = (sql, ...args) => db.prepare(sql).run(...args);
@@ -137,10 +140,23 @@ function manifest(data) {
 const attempts = new Map();
 let verifying = 0;
 const dummy = await hash(secret());
-async function login(req, res) {
-  const input = await json(req);
-  check(typeof input.login === "string" && typeof input.password === "string");
-  const name = input.login.trim().toLowerCase();
+function normalizeLogin(value) {
+  check(typeof value === "string");
+  return value.trim().normalize("NFC").toLowerCase();
+}
+function validatePassword(password) {
+  check(
+    typeof password === "string" &&
+      [...password].length >= 15 &&
+      [...password].length <= 128 &&
+      password.trim() &&
+      !/[\r\n]/.test(password),
+    400,
+    "Пароль должен содержать от 15 до 128 символов без переноса строки",
+  );
+}
+async function verify(name, password, message) {
+  check(typeof password === "string");
   const now = Date.now();
   for (const [k, v] of attempts) if (v.until <= now) attempts.delete(k);
   const key = digest(name);
@@ -155,7 +171,7 @@ async function login(req, res) {
   const expected = account?.hash || dummy;
   verifying++;
   try {
-    const actual = await hash(input.password, expected.split(".")[0]);
+    const actual = await hash(password, expected.split(".")[0]);
     check(
       timingSafeEqual(Buffer.from(actual), Buffer.from(expected)) &&
         account &&
@@ -164,13 +180,19 @@ async function login(req, res) {
           account.id,
           expected,
         ),
-      401,
-      "Неверный логин или пароль",
+      message ? 403 : 401,
+      message || "Неверный логин или пароль",
     );
   } finally {
     verifying--;
   }
   attempts.delete(key);
+  return account;
+}
+async function login(req, res) {
+  const input = await json(req);
+  const account = await verify(normalizeLogin(input.login), input.password);
+  const now = Date.now();
   const token = secret() + secret();
   run("DELETE FROM sessions WHERE expires<=?", now);
   run(
@@ -213,6 +235,49 @@ function session(req) {
 function invalidate(id) {
   run("DELETE FROM sessions WHERE user=?", id);
 }
+function checkCard(tree, person) {
+  check(typeof tree === "string" && typeof person === "string");
+  const row = one("SELECT data FROM trees WHERE id=?", tree);
+  check(
+    row &&
+      (!person || manifest(row.data).tree.people.some((p) => p.id === person)),
+    400,
+    "Карточка не найдена. Обновите дерево.",
+  );
+  check(
+    !person ||
+      !one("SELECT id FROM users WHERE tree=? AND person=?", tree, person),
+    409,
+    "У этой карточки уже есть аккаунт",
+  );
+}
+function adminPerson(tree) {
+  return one("SELECT person FROM admin_profiles WHERE tree=?", tree)?.person;
+}
+async function profile(req, token) {
+  const { action, tree, person, current, password } = await json(req);
+  if (action === "link") {
+    session(req);
+    checkCard(tree, person);
+    if (person)
+      run(
+        "INSERT INTO admin_profiles VALUES(?,?) ON CONFLICT(tree) DO UPDATE SET person=excluded.person",
+        tree,
+        person,
+      );
+    else run("DELETE FROM admin_profiles WHERE tree=?", tree);
+    return { ok: true };
+  }
+  check(action === "password");
+  validatePassword(password);
+  await verify("admin", current, "Неверный текущий пароль");
+  check(current !== password, 400, "Новый пароль совпадает с текущим");
+  const encoded = await hash(password);
+  session(req);
+  run("UPDATE users SET hash=? WHERE id='admin'", encoded);
+  run("DELETE FROM sessions WHERE user='admin' AND token<>?", token);
+  return { ok: true };
+}
 async function accounts(req, path) {
   if (req.method === "GET" && path === "/api/users") {
     return all(
@@ -221,31 +286,48 @@ async function accounts(req, path) {
     );
   }
   check(req.method === "POST" && path === "/api/users");
-  const { id, action, role, tree, person } = await json(req);
+  const input = await json(req);
+  const { id, action, role, tree, person = "" } = input;
+  session(req);
   const valid = ["reader", "editor"].includes(role);
-  if (action === "create") {
+  if (action === "create" || action === "reset") {
+    const create = action === "create";
+    const current =
+      !create &&
+      typeof id === "string" &&
+      id !== "admin" &&
+      one("SELECT login FROM users WHERE id=?", id);
+    check(create ? valid : current);
+    const password = input.password === undefined ? secret() : input.password;
+    const login =
+      input.login === undefined
+        ? create
+          ? "user-" + randomBytes(6).toString("hex")
+          : current.login
+        : normalizeLogin(input.login);
     check(
-      valid &&
-        typeof tree === "string" &&
-        (!person || typeof person === "string"),
+      /^[\p{L}\p{N}._@+-]{1,64}$/u.test(login),
+      400,
+      "Логин — до 64 букв, цифр или знаков . _ @ + -",
     );
-    const password = secret(),
-      login = "user-" + randomBytes(6).toString("hex");
+    validatePassword(password);
     const encoded = await hash(password);
     session(req);
-    const row = one("SELECT data FROM trees WHERE id=?", tree);
+    const owner = one("SELECT id FROM users WHERE login=?", login);
+    check(!owner || (!create && owner.id === id), 409, "Этот логин уже занят");
+    if (!create) {
+      check(
+        run("UPDATE users SET login=?, hash=? WHERE id=?", login, encoded, id)
+          .changes,
+      );
+      invalidate(id);
+      return { login, password };
+    }
+    checkCard(tree, person);
     check(
-      row &&
-        (!person ||
-          manifest(row.data).tree.people.some((p) => p.id === person)),
-      400,
-      "Карточка не найдена. Обновите дерево.",
-    );
-    check(
-      !person ||
-        !one("SELECT id FROM users WHERE tree=? AND person=?", tree, person),
+      !person || adminPerson(tree) !== person,
       409,
-      "У этой карточки уже есть аккаунт",
+      "Это карточка администратора",
     );
     run(
       "INSERT INTO users(id,login,hash,role,tree,person) VALUES(?,?,?,?,?,?)",
@@ -261,14 +343,6 @@ async function accounts(req, path) {
   check(typeof id === "string" && id !== "admin");
   const current = one("SELECT login FROM users WHERE id=?", id);
   check(current);
-  if (action === "reset") {
-    const password = secret(),
-      encoded = await hash(password);
-    session(req);
-    run("UPDATE users SET hash=? WHERE id=?", encoded, id);
-    invalidate(id);
-    return { login: current.login, password };
-  }
   if (action === "role" && valid)
     run("UPDATE users SET role=? WHERE id=?", role, id);
   else if (action === "disable" || action === "enable")
@@ -300,6 +374,10 @@ async function api(req, res, path) {
     check(admin, 403, "Только для администратора");
     return accounts(req, path);
   }
+  if (path === "/api/profile" && method === "POST") {
+    check(admin, 403, "Только для администратора");
+    return profile(req, token);
+  }
   if (path === "/api/trees" && method === "GET")
     return all(
       "SELECT id,title,people AS count FROM trees WHERE ? OR id=? ORDER BY rowid",
@@ -322,6 +400,8 @@ async function api(req, res, path) {
     );
     check(row, 404, "Дерево удалено");
     res.setHeader("X-Revision", row.rev);
+    if (admin && !backup)
+      res.setHeader("X-Profile", encodeURIComponent(adminPerson(id) || ""));
     res.setHeader("X-Backup", row.saved);
     res.setHeader("Content-Type", "application/octet-stream");
     return row.bytes || Buffer.alloc(0);
@@ -398,6 +478,8 @@ async function api(req, res, path) {
       conflict,
     );
     const ids = new Set(tree.people.map((p) => p.id));
+    if (replace || !ids.has(adminPerson(id)))
+      run("DELETE FROM admin_profiles WHERE tree=?", id);
     if (replace) {
       run(
         "DELETE FROM sessions WHERE user IN (SELECT id FROM users WHERE tree=?)",

@@ -16,7 +16,12 @@ const original = "treeborn";
 const activeKey = "treeborn-active";
 const infoPrefix = "treeborn-info:";
 export type TreeInfo = { id: string; title: string; count: number };
-export type OpenTree = { id: string; tree: Tree; hasBackup: boolean };
+export type OpenTree = {
+  id: string;
+  tree: Tree;
+  hasBackup: boolean;
+  adminPerson?: string;
+};
 
 export function treeInfo(id: string, tree: Tree): TreeInfo {
   return { id, title: tree.title || "Моё дерево", count: tree.people.length };
@@ -46,7 +51,7 @@ export async function createTree(tree: Tree): Promise<OpenTree> {
 }
 
 export async function readBackup(id: string) {
-  if (hosted) return (await remote.load(id,true)).tree;
+  if (hosted) return (await remote.load(id, true)).tree;
   const backup = await get<Tree>(id + "-backup");
   if (!backup) throw Error("Нет резервной копии этого дерева");
   return upgradeFiles(backup);

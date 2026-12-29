@@ -1,6 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { X, UserPlus, Users, RefreshCw, Copy } from "@lucide/svelte";
+  import {
+    X,
+    UserPlus,
+    Users,
+    RefreshCw,
+    Copy,
+    UserRound,
+  } from "@lucide/svelte";
   import { api, roles, type User } from "./server";
   import type { Tree, Person } from "./tree";
   let {
@@ -8,12 +15,16 @@
     treeId,
     person,
     personTitle,
+    adminPerson,
+    linked,
     close,
   }: {
     tree: Tree;
     treeId: string;
     person?: Person;
     personTitle: (p: Person) => string;
+    adminPerson?: string;
+    linked: (id: string) => void;
     close: () => void;
   } = $props();
   type Row = User & {
@@ -27,6 +38,13 @@
     target = $state(""),
     role = $state("reader"),
     creating = $state(false),
+    resetting = $state<Row>(),
+    profile = $state(false),
+    login = $state(""),
+    password = $state(""),
+    current = $state(""),
+    confirmation = $state(""),
+    notice = $state(""),
     busy = $state(false),
     error = $state(""),
     credentials = $state<Credentials>(),
@@ -37,6 +55,49 @@
   const names = $derived(
     new Map(tree.people.map((p) => [p.id, personTitle(p)])),
   );
+  function generate() {
+    password = Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) =>
+      n.toString(16).padStart(2, "0"),
+    ).join("");
+  }
+  function start(user?: Row, personId = "") {
+    error = notice = "";
+    resetting = user;
+    creating = true;
+    target = personId;
+    role = "reader";
+    login = user?.login ?? "user-" + crypto.randomUUID().slice(0, 12);
+    generate();
+  }
+  function back() {
+    profile = creating = false;
+    resetting = undefined;
+    current = password = confirmation = error = notice = login = "";
+  }
+  async function saveProfile(action: "link" | "password") {
+    if (busy) return;
+    error = notice = "";
+    if (action === "password" && password !== confirmation) {
+      error = "Пароли не совпадают";
+      return;
+    }
+    busy = true;
+    try {
+      if (action === "link") {
+        await api("profile", { action, tree: treeId, person: target });
+        linked(target);
+        notice = target ? "Карточка привязана" : "Привязка снята";
+      } else {
+        await api("profile", { action, current, password });
+        current = password = confirmation = "";
+        notice = "Пароль изменён. Остальные сеансы завершены.";
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
+  }
   async function refresh() {
     try {
       users = await api<Row[]>("users");
@@ -47,24 +108,21 @@
   }
   onMount(() => {
     dialog.showModal();
-    target = person?.id || "";
-    creating = !!person;
+    if (person) start(undefined, person.id);
     refresh();
     const timer = setInterval(refresh, 30000);
     return () => clearInterval(timer);
   });
   async function change(action: string, user?: Row) {
     if (busy) return;
-    if (
-      action === "reset" &&
-      !confirm("Сменить пароль для " + user?.login + " и завершить все сеансы?")
-    )
-      return;
     busy = true;
     error = "";
     try {
       const result = await api<Credentials>("users", {
         action,
+        ...(action === "create" || action === "reset"
+          ? { login, password }
+          : {}),
         id: user?.id,
         tree: treeId,
         person: target,
@@ -73,7 +131,7 @@
       if (result.password) {
         credentials = result;
         copied = false;
-        creating = false;
+        back();
       }
       await refresh();
     } catch (e) {
@@ -112,7 +170,74 @@
     <button title="Закрыть" disabled={busy} onclick={close}><X /></button>
   </div>
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if credentials}
+  {#if notice}<p role="status">{notice}</p>{/if}
+  {#if profile}
+    <div class="box">
+      <h3>Мой профиль · admin</h3>
+      <label>
+        Моя карточка в дереве «{tree.title}»
+        <select bind:value={target} disabled={busy}>
+          <option value="">Без привязки</option>
+          {#each tree.people as p}
+            <option
+              value={p.id}
+              disabled={users.some(
+                (u) => u.tree === treeId && u.person === p.id,
+              )}
+            >
+              {personTitle(p)}
+            </option>
+          {/each}
+        </select>
+      </label>
+      <p>Родство в этом дереве будет отсчитываться от выбранного человека.</p>
+      <button
+        class="border"
+        disabled={busy || (adminPerson || "") === target}
+        onclick={() => saveProfile("link")}
+      >
+        {target ? "Привязать карточку" : "Снять привязку"}
+      </button>
+      <form
+        onsubmit={(e) => {
+          e.preventDefault();
+          saveProfile("password");
+        }}
+      >
+        <h3>Смена пароля</h3>
+        <input hidden autocomplete="username" value="admin" />
+        <label>
+          Текущий пароль<input
+            type="password"
+            autocomplete="current-password"
+            required
+            bind:value={current}
+          />
+        </label>
+        <label>
+          Новый пароль<input
+            type="password"
+            autocomplete="new-password"
+            placeholder="От 15 до 128 символов"
+            required
+            bind:value={password}
+          />
+        </label>
+        <label>
+          Повторите пароль<input
+            type="password"
+            autocomplete="new-password"
+            required
+            bind:value={confirmation}
+          />
+        </label>
+        <div class="actions">
+          <button type="button" disabled={busy} onclick={back}>Назад</button>
+          <button class="primary" disabled={busy}>Изменить пароль</button>
+        </div>
+      </form>
+    </div>
+  {:else if credentials}
     <div class="box">
       <h3>Данные для входа</h3>
       <p>
@@ -136,52 +261,81 @@
       </div>
     </div>
   {:else if creating}
-    <div class="box">
-      <h3>Создать аккаунт</h3>
-      <p>
-        Доступ ко всему дереву «{tree.title}», включая документы и фотографии.
-      </p>
+    <form
+      class="box"
+      onsubmit={(e) => {
+        e.preventDefault();
+        change(resetting ? "reset" : "create", resetting);
+      }}
+    >
+      <h3>{resetting ? "Изменить данные входа" : "Создать аккаунт"}</h3>
+      {#if resetting}
+        <p>
+          После сохранения прежний пароль для {resetting.login} перестанет действовать.
+          Все сеансы пользователя завершатся.
+        </p>
+      {:else}
+        <p>
+          Доступ ко всему дереву «{tree.title}», включая документы и фотографии.
+        </p>
+        <label>
+          Карточка человека
+          <select bind:value={target}>
+            <option value="">Без привязки</option>
+            {#each tree.people as p}<option
+                value={p.id}
+                disabled={adminPerson === p.id ||
+                  users.some((u) => u.tree === treeId && u.person === p.id)}
+              >
+                {personTitle(p)}
+              </option>{/each}
+          </select>
+        </label>
+        <label>
+          Права доступа
+          <select bind:value={role}>
+            <option value="reader">Читатель</option><option value="editor">
+              Редактор
+            </option>
+          </select>
+        </label>
+        <p>
+          {role === "reader"
+            ? "Просмотр и экспорт без изменений."
+            : "Просмотр, экспорт, добавление, изменение и удаление записей и файлов."}
+        </p>
+      {/if}
       <label>
-        Карточка человека
-        <select bind:value={target}>
-          <option value="">Без привязки</option>
-          {#each tree.people as p}<option value={p.id}>
-              {personTitle(p)}
-            </option>{/each}
-        </select>
+        Логин<input
+          required
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          bind:value={login}
+        />
       </label>
       <label>
-        Права доступа
-        <select bind:value={role}>
-          <option value="reader">Читатель</option><option value="editor">
-            Редактор
-          </option>
-        </select>
+        Пароль<input
+          required
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          bind:value={password}
+        />
       </label>
-      <p>
-        {role === "reader"
-          ? "Просмотр и экспорт без изменений."
-          : "Просмотр, экспорт, добавление, изменение и удаление записей и файлов."}
-      </p>
       <div class="actions">
-        <button
-          disabled={busy}
-          onclick={() => {
-            creating = false;
-            error = "";
-          }}
-        >
-          Отмена
-        </button>
-        <button
-          class="primary"
-          disabled={busy}
-          onclick={() => change("create")}
-        >
-          <UserPlus />Создать аккаунт
+        <small>От 15 до 128 символов</small>
+        <button type="button" disabled={busy} onclick={generate}>
+          <RefreshCw />Другой пароль
         </button>
       </div>
-    </div>
+      <div class="actions">
+        <button type="button" disabled={busy} onclick={back}> Отмена </button>
+        <button class="primary" disabled={busy} type="submit">
+          {#if resetting}Сохранить данные{:else}<UserPlus />Создать аккаунт{/if}
+        </button>
+      </div>
+    </form>
   {:else}
     <div class="summary">
       <span>Всего <b>{users.length}</b></span>
@@ -192,13 +346,17 @@
     <div class="actions">
       <button title="Обновить список" onclick={refresh}><RefreshCw /></button>
       <button
-        class="primary"
+        class="border"
+        disabled={busy}
         onclick={() => {
-          creating = true;
-          target = "";
-          role = "reader";
+          back();
+          profile = true;
+          target = adminPerson || "";
         }}
       >
+        <UserRound />Мой профиль
+      </button>
+      <button class="primary" disabled={busy} onclick={() => start()}>
         <UserPlus />Создать аккаунт
       </button>
     </div>
@@ -206,6 +364,9 @@
       <div class="entry">
         <div>
           <strong>{u.login}</strong> · {roles[u.role]}
+          {#if u.role === "admin" && adminPerson}<p>
+              {names.get(adminPerson)} · {tree.title}
+            </p>{/if}
           <p>
             {u.title || "Все деревья"}{u.tree === treeId && u.person
               ? " · " + (names.get(u.person) || "Карточка недоступна")
@@ -227,8 +388,8 @@
             <button disabled={busy} onclick={() => change("role", u)}>
               Сделать {u.role === "reader" ? "редактором" : "читателем"}
             </button>
-            <button disabled={busy} onclick={() => change("reset", u)}>
-              Сменить пароль
+            <button disabled={busy} onclick={() => start(u)}>
+              Логин и пароль
             </button>
             <button
               class="border"
@@ -284,6 +445,16 @@
     padding: 16px;
     border-radius: 16px;
     background: var(--page);
+  }
+  .box form {
+    display: grid;
+    gap: 12px;
+    border-top: 1px solid var(--stroke);
+    padding-top: 16px;
+  }
+  [role="status"] {
+    color: var(--accent);
+    padding: 12px;
   }
   .summary b,
   .active {

@@ -224,6 +224,7 @@
   }
   let hover = $state("");
   let personalRoot = $state<string>();
+  let adminPerson = $state<string>();
   let root = $derived(
     tree.people.find((p) => p.id === (personalRoot ?? tree.root)) ?? tree.people[0],
   );
@@ -349,7 +350,8 @@
     tree = next.tree;
     hasBackup = next.hasBackup;
     remember(treeInfo(activeId, tree));
-    personalRoot = account?.person ?? undefined;
+    adminPerson = next.adminPerson;
+    personalRoot = adminPerson ?? account?.person ?? undefined;
     selected = root?.id || "";
     hover = "";
     expanded = [];
@@ -561,6 +563,7 @@
       );
     expanded = expanded.filter((id) => id !== selected);
     if (personalRoot === selected) personalRoot = undefined;
+    if (adminPerson === selected) adminPerson = undefined;
     if (tree.root === selected) {
       expanded = [];
       tree.root = tree.people[0]?.id;
@@ -1296,5 +1299,12 @@
 
 {#if accountsOpen && admin()}
   <Accounts {tree} {personTitle} treeId={activeId} person={invitation}
+    {adminPerson}
+    linked={(id) => {
+      adminPerson = personalRoot = id || undefined;
+      selected = id || tree.root || tree.people[0]?.id || "";
+      expanded = [];
+      center();
+    }}
     close={() => {accountsOpen=false;invitation=undefined}}/>
 {/if}

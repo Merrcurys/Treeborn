@@ -77,7 +77,13 @@ async function load(id: string, backup = false): Promise<OpenTree> {
     revision = Number(res.headers.get("X-Revision"));
     sessionStorage.setItem(activeKey(), id);
   }
-  return { id, tree, hasBackup: res.headers.get("X-Backup") === "1" };
+  return {
+    id,
+    tree,
+    hasBackup: res.headers.get("X-Backup") === "1",
+    adminPerson:
+      decodeURIComponent(res.headers.get("X-Profile") || "") || undefined,
+  };
 }
 async function upload(tree: Tree, id?: string, replace = false) {
   const entries = await pack(tree);

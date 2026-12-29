@@ -1,6 +1,6 @@
 {
   "name": "treeborn",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Локальное приложение для семейного дерева и семейного архива",
   "type": "module",
   "scripts": {

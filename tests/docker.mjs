@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { launchBrowser } from "./browser.mjs";
-const base = "http://127.0.0.1:8080";
+const base = "http://127.0.0.1:" + (process.env.TEST_DOCKER_PORT || "8080");
 const headers = { "X-Treeborn": "1" };
 const browser = await launchBrowser();
 const errors = [];
@@ -33,7 +33,7 @@ try {
       {
         name: "Тест.ged",
         buffer: Buffer.from(
-          "0 @I1@ INDI\n1 NAME Иван /Тестов/\n1 OBJE\n2 FILE sample.txt\n0 TRLR",
+          "0 @I1@ INDI\n1 NAME Иван /Тестов/\n1 OBJE\n2 FILE sample.txt\n0 @I2@ INDI\n1 NAME Анна /Тестова/\n0 TRLR",
         ),
         mimeType: "application/octet-stream",
       },
@@ -44,22 +44,106 @@ try {
       },
     ]);
   await click(a, "Заменить дерево");
-  await a.locator(".person").first().click();
+  await a.locator(".person").filter({ hasText: "Иван" }).click();
   await click(a, "Создать аккаунт");
   const dialog = a.locator("dialog[open]");
+  assert.ok(await dialog.getByLabel("Логин").inputValue());
+  assert.ok(
+    (await dialog.getByLabel("Пароль", { exact: true }).inputValue()).length >=
+      15,
+  );
+  await dialog.getByLabel("Логин").fill("Иван.Тест");
+  await dialog
+    .getByLabel("Пароль", { exact: true })
+    .fill("Тестовая фраза 12345");
   await click(dialog, "Создать аккаунт");
+  await dialog.getByText("Данные для входа").waitFor();
   const loginName = await dialog.getByLabel("Логин").inputValue();
   const password = await dialog.getByLabel("Пароль").inputValue();
+  assert.equal(loginName, "иван.тест");
+  assert.equal(password, "Тестовая фраза 12345");
   await click(dialog, "Готово");
   const users = await (await call(a, "users")).json();
   const linked = users.find((u) => u.login === loginName);
   assert.ok(linked.person);
+  const second = await login("admin", process.env.TEST_ADMIN_PASSWORD);
+  await click(dialog, "Мой профиль");
+  const card = dialog.getByLabel(/Моя карточка/);
+  await card.selectOption({ label: "Анна Тестова" });
+  const linkedAdmin = await card.inputValue();
+  await click(dialog, "Привязать карточку");
+  await dialog.getByText("Карточка привязана").waitFor();
+  const newPassword = "Мой новый пароль 23456";
+  await dialog.getByLabel("Текущий пароль").fill("Ошибка");
+  await dialog.getByLabel("Новый пароль").fill(newPassword);
+  await dialog.getByLabel("Повторите пароль").fill(newPassword);
+  await click(dialog, "Изменить пароль");
+  await dialog.getByText("Неверный текущий пароль").waitFor();
+  await dialog
+    .getByLabel("Текущий пароль")
+    .fill(process.env.TEST_ADMIN_PASSWORD);
+  await click(dialog, "Изменить пароль");
+  await dialog.getByText(/Пароль изменён/).waitFor();
+  assert.equal((await call(second, "users")).status(), 401);
+  await second.close();
+  await a.reload();
+  await a.getByTitle("Пользователи").click();
+  await click(dialog, "Мой профиль");
+  assert.equal(await card.inputValue(), linkedAdmin);
+  assert.equal(
+    (
+      await call(a, "users", "POST", {
+        action: "create",
+        tree: linked.tree,
+        person: linkedAdmin,
+        role: "reader",
+      })
+    ).status(),
+    409,
+  );
+  assert.equal(
+    (
+      await call(a, "users", "POST", {
+        action: "create",
+        tree: linked.tree,
+        role: "reader",
+        login: "ИВАН.ТЕСТ",
+      })
+    ).status(),
+    409,
+  );
+  assert.equal(
+    (
+      await call(a, "profile", "POST", {
+        action: "link",
+        tree: linked.tree,
+        person: linked.person,
+      })
+    ).status(),
+    409,
+  );
+  await card.selectOption("");
+  await click(dialog, "Снять привязку");
+  await dialog.getByText("Привязка снята").waitFor();
+  await card.selectOption(linkedAdmin);
+  await click(dialog, "Привязать карточку");
+  await dialog.getByText("Карточка привязана").waitFor();
   const r = await login(loginName, password);
   await r.locator(".person").first().click();
   assert.equal(await r.getByLabel("Изменить", { exact: true }).count(), 0);
   assert.equal(await r.getByTitle("Пользователи").count(), 0);
   const path = "trees/" + linked.tree;
   assert.equal((await call(r, "users")).status(), 403);
+  assert.equal(
+    (
+      await call(r, "profile", "POST", {
+        action: "link",
+        tree: linked.tree,
+        person: "",
+      })
+    ).status(),
+    403,
+  );
   assert.equal((await call(r, path, "PUT", "x")).status(), 403);
   assert.equal((await call(r, path + "/backup")).status(), 403);
   assert.equal((await call(r, "trees", "POST", "x")).status(), 403);
@@ -102,7 +186,7 @@ try {
     ).status(),
     403,
   );
-  await e.locator(".person").first().click();
+  await e.locator(".person").filter({ hasText: "Иван" }).click();
   await click(e, "Изменить");
   await e.getByLabel("Имя", { exact: true }).first().fill("Пётр");
   await click(e, "Сохранить");
@@ -128,8 +212,15 @@ try {
   assert.equal((await call(e, path)).status(), 401);
   await call(a, "users", "POST", { action: "enable", id: linked.id });
   const reset = await (
-    await call(a, "users", "POST", { action: "reset", id: linked.id })
+    await call(a, "users", "POST", {
+      action: "reset",
+      id: linked.id,
+      login: "renamed",
+      password: "Пароль после сброса 123",
+    })
   ).json();
+  assert.equal(reset.login, "renamed");
+  assert.equal(reset.password, "Пароль после сброса 123");
   assert.equal(
     (await call(e, "login", "POST", { login: loginName, password })).status(),
     401,
@@ -146,6 +237,7 @@ try {
     200,
   );
   assert.equal((await call(e, path)).status(), 401);
+  assert.equal((await call(a, path)).headers()["x-profile"], "");
   assert.ok(
     (await (await call(a, path + "/backup")).body()).equals(
       await current.body(),
@@ -154,6 +246,21 @@ try {
   await click(a, "Выйти");
   await a.getByLabel("Логин").waitFor();
   assert.equal((await call(a, path)).status(), 401);
+  assert.equal(
+    (
+      await call(a, "login", "POST", {
+        login: "admin",
+        password: process.env.TEST_ADMIN_PASSWORD,
+      })
+    ).status(),
+    401,
+  );
+  assert.equal(
+    (
+      await call(a, "login", "POST", { login: "admin", password: newPassword })
+    ).status(),
+    200,
+  );
   assert.deepEqual(errors, []);
   console.log(
     "Docker: вход, права, общие записи, файлы, конфликт сохранения и отключение проверены",
