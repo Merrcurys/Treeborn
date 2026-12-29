@@ -8,8 +8,17 @@ import {
   type RecordNode as N,
   type Site,
   labels,
+  full,
 } from "./tree";
-import { ged, parseGed, records, walk, summary, pointer } from "./gedcom";
+import {
+  ged,
+  parseGed,
+  records,
+  walk,
+  summary,
+  pointer,
+  locations,
+} from "./gedcom";
 export { ged, parseGed };
 import type { Storage } from "./database";
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
@@ -38,12 +47,13 @@ type Ref = {
   id?: string;
   document?: boolean;
   note?: string;
+  info?: Attachment["info"];
 };
 async function pack(t: Tree) {
   const entries: Storage = {};
   const stored = new Map<string, Ref>();
   async function store(
-    { id, file: f, document, note }: Attachment,
+    { id, file: f, document, note, info }: Attachment,
     folder: string,
     i: number,
   ) {
@@ -55,6 +65,7 @@ async function pack(t: Tree) {
       id,
       document,
       note,
+      info,
       path,
       name: f.name,
       type: f.type,
@@ -97,6 +108,80 @@ function validateSites(sites?: Site[]) {
   )
     throw Error("Некорректное событие");
 }
+export class InventoryError extends Error {
+  constructor(
+    readonly differences: string[],
+    readonly events: string[],
+    readonly repaired?: Tree,
+  ) {
+    super(
+      "Состав дерева отличается от сохранённой описи. " +
+        differences.join(". "),
+    );
+  }
+}
+
+function differences(saved: Record<string, unknown>, tree: Tree) {
+  const actual: Record<string, number> = summary(tree);
+  const keys = new Set([...Object.keys(actual), ...Object.keys(saved)]);
+  return [...keys].flatMap((key) => {
+    const expected = saved[key];
+    if (!Object.hasOwn(actual, key))
+      return ["Неизвестный показатель в описи: " + key];
+    if (
+      typeof expected !== "number" ||
+      !Number.isSafeInteger(expected) ||
+      expected < 0
+    )
+      return [key + " — неверный счётчик в описи"];
+    return expected === actual[key]
+      ? []
+      : [key + " — в описи " + expected + ", найдено " + actual[key]];
+  });
+}
+
+// Пробуем вернуть только пропущенные ссылки на исходные узлы GEDCOM.
+// Не меняем опись и не угадываем, какие из нескольких событий надо вернуть.
+function diagnose(t: Tree, saved: Record<string, unknown>, diff: string[]) {
+  const events: string[] = [];
+  let ambiguous = false;
+  function restoreSites<
+    T extends Tree["people"][number] | Tree["families"][number],
+  >(owner: T, family: boolean, title: string): T {
+    if (!owner.record) return owner;
+    const sites = owner.sites ?? [];
+    const original = locations(owner.record, family);
+    const missing = original.filter(
+      (s) => !sites.some((x) => x.index === s.index),
+    );
+    if (!missing.length) return owner;
+    if (
+      sites.some(
+        (s) =>
+          s.index === undefined ||
+          !original.some((x) => x.index === s.index && x.kind === s.kind),
+      )
+    )
+      ambiguous = true;
+    validateSites(missing);
+    for (const site of missing)
+      events.push(title + " — " + labels[site.kind] + " · " + site.place);
+    return { ...owner, sites: [...sites, ...missing] };
+  }
+  const candidate = {
+    ...t,
+    people: t.people.map((p) => restoreSites(p, false, full(p) || p.id)),
+    families: t.families.map((f, i) =>
+      restoreSites(f, true, "Семья №" + (i + 1)),
+    ),
+  };
+  if (!ambiguous && events.length && !differences(saved, candidate).length) {
+    validateRecords(candidate);
+    return new InventoryError(diff, events, candidate);
+  }
+  return new InventoryError(diff, events);
+}
+
 function unpack(entries: Storage): Tree {
   if (!entries["tree.json"]) throw Error("Нет tree.json в архиве Treeborn");
   const raw = JSON.parse(strFromU8(entries["tree.json"]));
@@ -108,7 +193,30 @@ function unpack(entries: Storage): Tree {
   )
     throw Error("Неверный формат дерева");
   const stored = new Map<string, { item: Attachment; path: string }>();
-  function restore({ id, document, note, path, name, type, modified }: Ref) {
+  function restore({
+    id,
+    document,
+    note,
+    info,
+    path,
+    name,
+    type,
+    modified,
+  }: Ref) {
+    if (
+      info !== undefined &&
+      (!info ||
+        typeof info.date !== "string" ||
+        typeof info.place !== "string" ||
+        !Array.isArray(info.faces) ||
+        info.faces.some(
+          (f) =>
+            !f ||
+            typeof f.person !== "string" ||
+            ![f.x, f.y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1),
+        ))
+    )
+      throw Error("Некорректные данные о съёмке");
     if (note !== undefined && typeof note !== "string")
       throw Error("Некорректное примечание файла");
     if (!Object.hasOwn(entries, path) || !path.startsWith("media/"))
@@ -126,6 +234,7 @@ function unpack(entries: Storage): Tree {
         existing.path !== path ||
         existing.item.document !== document ||
         existing.item.note !== note ||
+        JSON.stringify(existing.item.info) !== JSON.stringify(info) ||
         existing.item.file.name !== name ||
         existing.item.file.type !== type
       )
@@ -138,7 +247,7 @@ function unpack(entries: Storage): Tree {
     });
     if (!id) return attachment(file);
     if (!document && !photo(file)) throw Error("Неверный тип фотографии");
-    const item = { id, file, document: !!document, note };
+    const item = { id, file, document: !!document, note, info };
     stored.set(id, { item, path });
     return item;
   }
@@ -196,6 +305,19 @@ function unpack(entries: Storage): Tree {
       throw Error("Ошибка связей");
     validateSites(f.sites);
   }
+  validateRecords(t);
+  const saved = raw.inventory;
+  delete raw.inventory;
+  if (saved !== undefined) {
+    if (!saved || typeof saved !== "object" || Array.isArray(saved))
+      throw Error("Повреждена контрольная опись дерева");
+    const diff = differences(saved, t);
+    if (diff.length) throw diagnose(t, saved, diff);
+  }
+  return t;
+}
+
+function validateRecords(t: Tree) {
   walk(records(t), (n) => {
     if (
       !/^[\w-]+$/.test(n.tag) ||
@@ -204,13 +326,6 @@ function unpack(entries: Storage): Tree {
     )
       throw Error("Повреждённая запись GEDCOM");
   });
-  if (
-    raw.inventory &&
-    JSON.stringify(raw.inventory) !== JSON.stringify(summary(t))
-  )
-    throw Error("Состав дерева отличается от сохранённой описи");
-  delete raw.inventory;
-  return t;
 }
 function unzip(bytes: Uint8Array) {
   let total = 0;
@@ -235,6 +350,8 @@ async function verify(t: Tree, entries: Storage, original: Storage) {
         (a, j) =>
           a.id !== restoredPerson.files[j].id ||
           a.note !== restoredPerson.files[j].note ||
+          JSON.stringify(a.info) !==
+            JSON.stringify(restoredPerson.files[j].info) ||
           a.file.name !== restoredPerson.files[j].file.name ||
           a.document !== restoredPerson.files[j].document,
       )

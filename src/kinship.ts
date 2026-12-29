@@ -63,7 +63,11 @@ function label(p: Person, up: number, down: number) {
   if (!plural[order] || unknown) return noun + " (" + (order + 1) + "-юродн.)";
   return plural[order] + (f ? "ая " : "ый ") + noun.toLowerCase();
 }
-export function kinship(t: Tree, root: string) {
+export function kinship(
+  t: Tree,
+  root: string,
+  onPath?: (id: string, up: number, down: number) => void,
+) {
   const people = new Map(t.people.map((p) => [p.id, p]));
   const edges = new Map(
     t.people.map((p) => [
@@ -100,7 +104,10 @@ export function kinship(t: Tree, root: string) {
       if (seen.has(key) || !people.has(id)) continue;
       seen.add(key);
       const person = people.get(id)!;
-      if (!result.has(id)) result.set(id, label(person, up, down) + suffix);
+      if (!result.has(id)) {
+        result.set(id, label(person, up, down) + suffix);
+        onPath?.(id, up, down);
+      }
       const e = edges.get(id)!;
       if (!down) {
         for (const sibling of e.siblings)
@@ -165,4 +172,92 @@ export function kinship(t: Tree, root: string) {
     }
   }
   return result;
+}
+
+function groupName(up: number, down: number) {
+  const delta = up - down;
+  const depth = Math.abs(delta);
+  const order = Math.min(up, down) - Number(depth < 2);
+  const prefix =
+    order < 1
+      ? ""
+      : plural[order]
+        ? plural[order] + "ые "
+        : order + 1 + "-юродные ";
+  const great =
+    depth <= 2
+      ? ""
+      : depth <= 4
+        ? "пра".repeat(depth - 2)
+        : "пра(" + (depth - 2) + ")";
+  const name =
+    delta === 0
+      ? "братья и сёстры"
+      : delta === 1
+        ? down
+          ? "дяди и тёти"
+          : "родители"
+        : delta === -1
+          ? up
+            ? "племянники и племянницы"
+            : "дети"
+          : delta > 0
+            ? great + "дедушки и " + great + "бабушки"
+            : great + "внуки и " + great + "внучки";
+  return prefix ? prefix + name : name[0].toUpperCase() + name.slice(1);
+}
+
+export function kinshipStats(tree: Tree, root: string, people: Person[]) {
+  const paths = new Map<string, { up: number; down: number }>();
+  kinship(tree, root, (id, up, down) => paths.set(id, { up, down }));
+  const spouses = new Set(
+    tree.families
+      .filter((f) => f.parents.includes(root))
+      .flatMap((f) => f.parents),
+  );
+  const groups = new Map<
+    string,
+    {
+      title: string;
+      men: number;
+      women: number;
+      total: number;
+      order: number;
+      depth: number;
+    }
+  >();
+  let close = 0,
+    distant = 0;
+  for (const p of people) {
+    if (p.id === root) continue;
+    const path = paths.get(p.id);
+    if (!path && !spouses.has(p.id)) continue;
+    const { up, down } = path ?? { up: 0, down: 0 };
+    if (up + down <= 2 || spouses.has(p.id)) close++;
+    else distant++;
+    const title = path ? groupName(up, down) : "Супруги";
+    const group = groups.get(title) ?? {
+      title,
+      men: 0,
+      women: 0,
+      total: 0,
+      order: Math.min(up, down),
+      depth: up - down,
+    };
+    group.total++;
+    if (p.sex === "M") group.men++;
+    if (p.sex === "F") group.women++;
+    groups.set(title, group);
+  }
+  return {
+    close,
+    distant,
+    other: people.length - close - distant,
+    groups: [...groups.values()].sort(
+      (a, b) =>
+        a.order - b.order ||
+        Number(a.depth <= 0) - Number(b.depth <= 0) ||
+        Math.abs(a.depth) - Math.abs(b.depth),
+    ),
+  };
 }

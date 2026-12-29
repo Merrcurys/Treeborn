@@ -434,6 +434,11 @@ try {
   const item = one.files[0];
   const ids = [one.id, two.id];
   item.note = "Семейный архив";
+  item.info = {
+    date: "1952",
+    place: "Село",
+    faces: [{ person: one.id, x: 0.3, y: 0.65 }],
+  };
   applyFile(shared, { item, ids });
   one.portrait = { id: item.id, x: 0.1, y: 0.4, zoom: 2 };
   two.portrait = { id: item.id, x: 0.8, y: 0.6, zoom: 3 };
@@ -446,8 +451,57 @@ try {
   await check(shared);
   const merged = merge(shared, shared, {});
   assert.equal(mediaIndex(merged).size, 2);
+  assert.equal(
+    merged.people[2].files[0].info.faces[0].person,
+    merged.people[2].id,
+  );
   assert.equal(merged.people[2].portrait.id, merged.people[3].files[0].id);
   assert.notEqual(merged.people[2].portrait.id, item.id);
+
+  const advanced = parseGed(
+    "0 @I1@ INDI\n1 NAME Лев /Волков/\n0 @I2@ INDI\n1 NAME Анна /Волкова/\n0 TRLR",
+    "Тест",
+  );
+  const who = advanced.people[0];
+  const editProfile = profile(who, advanced);
+  const { createRecord } = await server.ssrLoadModule("/src/facts.ts");
+  const { node } = await server.ssrLoadModule("/src/gedcom.ts");
+  const sharedId = createRecord(editProfile, "NOTE");
+  const sourceId = createRecord(editProfile, "SOUR");
+  const objectId = createRecord(editProfile, "OBJE");
+  editProfile.library[0].value = "История";
+  editProfile.library[0].children.push(
+    node("TRAN", "Story", [node("LANG", "English")]),
+  );
+  editProfile.library[1].children.push(
+    node("TITL", "Архив"),
+    node("_FUND", "37"),
+  );
+  editProfile.library[2].children.push(
+    node("FILE", "test.jpg", [node("FORM", "jpg")]),
+  );
+  editProfile.biography = "Биография человека";
+  editProfile.shared.set(sharedId, ["@I2@"]);
+  editProfile.rec.children.push(
+    node("NOTE", sharedId),
+    node("FACT", "170", [node("TYPE", "Рост")]),
+    node("EVEN", "Служба", [
+      node("TYPE", "Мобилизация"),
+      node("SOUR", sourceId, [node("QUAY", "3")]),
+      node("OBJE", objectId),
+      node("ASSO", "@I2@", [node("ROLE", "WITN")]),
+    ]),
+  );
+  commitProfile(who, editProfile, advanced);
+  assert.equal(profile(who, advanced).biography, "Биография человека");
+  assert.ok(
+    advanced.people[1].record.children.some((c) => c.value === sharedId),
+  );
+  await check(advanced);
+  const {removeAssociations}=await server.ssrLoadModule("/src/facts.ts");
+  removeAssociations(advanced,advanced.people[1]);
+  assert.doesNotMatch(ged(advanced,"7.0"),/ASSO @I2@/);
+  assert.match(ged(advanced,"7.0"),/SNOTE История/);
 
   const old = unzipSync(await archive(t));
   const previous = JSON.parse(strFromU8(old["tree.json"]));

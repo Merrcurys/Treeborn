@@ -8,6 +8,12 @@
     BookOpen,
     CalendarDays,
     History,
+    Baby,
+    Heart,
+    GraduationCap,
+    BriefcaseBusiness,
+    MapPin,
+    Cross,
     IdCard,
     Plus,
     Pencil,
@@ -47,9 +53,14 @@
     value,
     type Profile,
   } from "./facts";
-  import { details, node, pointer } from "./gedcom";
-  import { localDate, lifeDates, visibleDate } from "./dates";
+  import { details, locations, pointer } from "./gedcom";
+  import { bounds, localDate, lifeDates, visibleDate } from "./dates";
   import PersonalFields from "./PersonalFields.svelte";
+  import NameFields from "./NameFields.svelte";
+  import SourceFields from "./SourceFields.svelte";
+  import Relationships from "./Relationships.svelte";
+  import SharedNotes from "./SharedNotes.svelte";
+  import NoteTools from "./NoteTools.svelte";
   import ProfileFields from "./ProfileFields.svelte";
 
   let {
@@ -105,6 +116,8 @@
   const tabs = [
     ["Обзор", UserRound],
     ["События", CalendarDays],
+    ["Факты", IdCard],
+    ["Хронология", History],
     ["Семья", UsersRound],
     ["Заметки", NotebookPen],
     ["Источники", BookOpen],
@@ -191,23 +204,64 @@
     }
   });
   let dates = $derived(lifeDates(draft.born, draft.died));
-  let events = $derived(current ? timeline(current, tree) : []);
-  let sources = $derived(
-    tree.records?.filter((n) => n.tag === "SOUR" && n.id) ?? [],
-  );
+  const events = $derived.by(() => {
+    if (!editing) return current ? timeline(current, tree) : [];
+    const families = form.family.map(({ i, rec }) => ({
+      ...tree.families[i],
+      record: rec,
+      sites: locations(rec, true),
+    }));
+    return timeline(
+      { ...draft, record: form.rec, sites: locations(form.rec, false) },
+      { ...tree, families },
+    );
+  });
+  const icons = {
+    BIRT: Baby,
+    DEAT: Cross,
+    BURI: Cross,
+    MARR: Heart,
+    OCCU: BriefcaseBusiness,
+    EDUC: GraduationCap,
+    GRAD: GraduationCap,
+    RESI: MapPin,
+    EMIG: MapPin,
+    IMMI: MapPin,
+  } as Record<string, typeof Baby>;
+  const birth = $derived(bounds(draft.born));
+  const plural = new Intl.PluralRules("ru");
+  function ageAt(date: string) {
+    const end = bounds(date);
+    if (!birth || birth.lo !== birth.hi || !end || end.lo !== end.hi) return "";
+    const years = Math.floor((end.lo - birth.lo) / 10000);
+    if (years < 1) return "";
+    const unit = plural.select(years);
+    return (
+      years + " " + (unit === "one" ? "год" : unit === "few" ? "года" : "лет")
+    );
+  }
+
   let notes = $derived(
     references(tree, form, "NOTE").filter(
-      (l) => !editing || pointer(l.citation.value) || l.context !== "Карточка",
+      (l) => !editing || l.context !== "Карточка",
     ),
   );
-  let source = $state("");
+
+  function placeOutsidePreview(tag: string, place?: string) {
+    return place &&
+      events
+        .slice(0, 4)
+        .some((event) => event.tag === tag && event.text === place)
+      ? ""
+      : place;
+  }
   let facts = $derived(
     [
       ["Обиходное имя", form.nick],
       ["Вероисповедание", form.faith],
       ["Профессия", draft.job],
-      ["Место рождения", draft.place],
-      ["Место смерти", draft.deathPlace],
+      ["Место рождения", placeOutsidePreview("BIRT", draft.place)],
+      ["Место смерти", placeOutsidePreview("DEAT", draft.deathPlace)],
     ].filter(([_, v]) => v),
   );
 
@@ -261,56 +315,58 @@
 
 {#snippet linkFields()}
   {#if current}
-    <div class="block">
+    <div class="block relationship">
       <h3><UsersRound />Родство</h3>
-      <label>
-        Связь с персоной «{personTitle(current)}»
-        <select
-          value={relation}
-          onchange={(e) => chooseRelation(e.currentTarget.value)}
-        >
-          <option value="">Без связи</option>
-          {#if parents.length < 2}<option>Родитель</option>{/if}
-          <option>Брат или сестра</option>
-          <option>Ребёнок</option><option>Супруги</option>
-          {#if adoptive.length < 2}<option>Приёмный родитель</option>{/if}
-          <option>Приёмный ребёнок</option>
-        </select>
-      </label>
-      {#if childLink && family[2].people.length}
+      <div class="links">
         <label>
-          Второй родитель<select
-            value={partner}
-            onchange={(e) => choosePartner(e.currentTarget.value)}
-          >
-            <option value="">Неизвестно</option>
-            {#each family[2].people as person}<option value={person.id}>
-                {personTitle(person)}
-              </option>{/each}
-          </select>
-        </label>
-      {:else if parentLink && chosenParents.length === 1}
-        {const known = $derived(chosenParents[0])}
-        <label>
-          {known.sex === "M"
-            ? "Супруг"
-            : known.sex === "F"
-              ? "Супруга"
-              : "Супруг или супруга"}
+          Связь с персоной «{personTitle(current)}»
           <select
-            value={partner}
-            onchange={(e) => choosePartner(e.currentTarget.value)}
+            value={relation}
+            onchange={(e) => chooseRelation(e.currentTarget.value)}
           >
-            <option value="">Не связывать как супругов</option>
-            <option value={known.id}>{personTitle(known)}</option>
+            <option value="">Без связи</option>
+            {#if parents.length < 2}<option>Родитель</option>{/if}
+            <option>Брат или сестра</option>
+            <option>Ребёнок</option><option>Супруги</option>
+            {#if adoptive.length < 2}<option>Приёмный родитель</option>{/if}
+            <option>Приёмный ребёнок</option>
           </select>
         </label>
-        <small>
-          {partner
-            ? "Родители появятся друг у друга в разделе «Супруги»."
-            : "У ребёнка будут указаны оба родителя без супружеской связи."}
-        </small>
-      {/if}
+        {#if childLink && family[2].people.length}
+          <label>
+            Второй родитель<select
+              value={partner}
+              onchange={(e) => choosePartner(e.currentTarget.value)}
+            >
+              <option value="">Неизвестно</option>
+              {#each family[2].people as person}<option value={person.id}>
+                  {personTitle(person)}
+                </option>{/each}
+            </select>
+          </label>
+        {:else if parentLink && chosenParents.length === 1}
+          {const known = $derived(chosenParents[0])}
+          <label>
+            {known.sex === "M"
+              ? "Супруг"
+              : known.sex === "F"
+                ? "Супруга"
+                : "Супруг или супруга"}
+            <select
+              value={partner}
+              onchange={(e) => choosePartner(e.currentTarget.value)}
+            >
+              <option value="">Не связывать как супругов</option>
+              <option value={known.id}>{personTitle(known)}</option>
+            </select>
+          </label>
+          <small class="wide">
+            {partner
+              ? "Родители появятся друг у друга в разделе «Супруги»."
+              : "У ребёнка будут указаны оба родителя без супружеской связи."}
+          </small>
+        {/if}
+      </div>
       {#if relation === "Брат или сестра"}
         <small>
           {parents.length
@@ -342,21 +398,45 @@
 
 {#snippet history(limit?: number)}
   <div class="block">
-    <h3><History />Хронология</h3>
-    <div class="timeline">
+    <h3><History />Хронология <span class="count">{events.length}</span></h3>
+    <ol class="timeline">
       {#each events.slice(0, limit) as event}
-        <div>
-          {#if visibleDate(event.date)}<small>
-              {localDate(event.date, event.dateText)}
-            </small>{/if}
-          <b>{event.title}</b>{event.text ? " · " + event.text : ""}
-        </div>
-      {:else}<small>Событий пока нет.</small>{/each}
-    </div>
+        {const Icon = $derived(icons[event.tag] ?? CalendarDays)}
+        {const age = $derived(
+          ["BIRT", "BURI", "CREM"].includes(event.tag) ? "" : ageAt(event.date),
+        )}
+        <li>
+          <div class="when">
+            {visibleDate(event.date)
+              ? localDate(event.date, event.dateText)
+              : ""}
+            {#if age}<small>{age}</small>{/if}
+          </div>
+          <span
+            class={[
+              "marker",
+              { muted: ["DEAT", "BURI", "CREM"].includes(event.tag) },
+            ]}
+          >
+            <Icon />
+          </span>
+          <div class="what">
+            <b>{event.title}</b>
+            {#if event.text}<span>{event.text}</span>{/if}
+          </div>
+        </li>
+      {:else}
+        <li class="empty">
+          Событий пока нет. {editing
+            ? "Добавьте запись на вкладке «События»."
+            : "Нажмите «Изменить», чтобы добавить первое событие."}
+        </li>
+      {/each}
+    </ol>
     {#if limit && events.length > limit}<button
         type="button"
         class="more"
-        onclick={() => select("События")}
+        onclick={() => select("Хронология")}
       >
         Все события ({events.length})<ChevronRight />
       </button>{/if}
@@ -416,9 +496,10 @@
           aria-pressed={tab === label}
           onclick={() => select(label)}
         >
-          <Icon />{label}{#if label === "Файлы" && draft.files.length}<span>
-              {draft.files.length}
-            </span>{/if}
+          <Icon /><span>
+            {label}{#if label === "Файлы" && draft.files.length}
+              · {draft.files.length}{/if}
+          </span>
         </button>
       {/each}
     </div>
@@ -443,8 +524,7 @@
           {#if creating && current}{@render linkFields()}{/if}
           {#if creating && relation && !full(draft)}
             <small>
-              Если имя неизвестно, оставьте поля ФИО пустыми и сохраните
-              карточку. В дереве появится пунктирная рамка и подпись по родству.
+              Можно оставить ФИО пустым. В дереве появится подпись по родству.
             </small>
           {/if}
           <PersonalFields
@@ -496,28 +576,45 @@
                 </button>{/if}
             </div>
           {/if}
+          <NameFields {form} editing={false} />
+          {#if form.biography}<div class="block">
+              <h3><NotebookPen />Биография</h3>
+              <p>{form.biography}</p>
+            </div>{/if}
           {@render history(4)}
         {/if}
-      {:else if tab === "События" && !editing}
+      {:else if tab === "Хронология"}
+        {#if editing}<small>
+            Предпросмотр с учётом несохранённых изменений
+          </small>{/if}
         {@render history()}
-      {:else if (tab === "События" || tab === "Заметки") && editing}
+      {:else if tab === "События" || tab === "Факты" || (tab === "Заметки" && editing)}
+        {#if tab === "События" && !editing}{@render history()}{/if}
         <div class="block">
           {#if tab === "События"}<h3>
-              <CalendarDays />События жизни и другие факты
+              <CalendarDays />События жизни
             </h3>
             <button type="button" class="more" onclick={() => select("Обзор")}>
               Рождение и смерть на вкладке «Обзор»<ChevronRight />
             </button>
+          {:else if tab === "Факты"}<h3><IdCard />Факты и характеристики</h3>
           {:else}<h3><NotebookPen />Заметки</h3>{/if}
-          <ProfileFields
-            {tab}
-            {tree}
-            bind:form
-            bind:job={draft.job}
-            bind:note={draft.note}
-          />
+          {#key tab}
+            <ProfileFields
+              {draft}
+              {editing}
+              {tab}
+              {tree}
+              bind:form
+              bind:job={draft.job}
+              bind:note={draft.note}
+            />{/key}
         </div>
-        {#if tab === "Заметки"}{@render linkedNotes(true)}{/if}
+        {#if tab === "Заметки"}<SharedNotes
+            bind:form
+            {draft}
+            {tree}
+          />{@render linkedNotes(true)}{/if}
       {:else if tab === "Семья"}
         {#if creating}{@render linkFields()}{:else}
           {#if editing}<small>
@@ -555,52 +652,19 @@
             {/if}
           {/each}
         {/if}
+        <div class="block">
+          <h3><UsersRound />Другие связи</h3>
+          <Relationships {form} {draft} {tree} record={form.rec} {editing} />
+        </div>
       {:else if tab === "Заметки"}
         {@render linkedNotes(false)}
       {:else if tab === "Источники"}
         <div class="block">
           <h3><BookOpen />Источники</h3>
-          {#each references(tree, form, "SOUR") as link}
-            <div class="row">
-              <div><small>{link.context}</small>{link.text}</div>
-              {#if editing && form.rec.children.includes(link.citation)}
-                <button
-                  type="button"
-                  title="Убрать ссылку"
-                  onclick={() =>
-                    (form.rec.children = form.rec.children.filter(
-                      (n) => n !== link.citation,
-                    ))}
-                >
-                  <X />
-                </button>
-              {/if}
-            </div>
-          {:else}<small>К карточке пока не привязаны источники.</small>{/each}
-          {#if editing && sources.length}
-            <label>
-              Источник из дерева<select bind:value={source}>
-                <option value="">Выберите источник</option>
-                {#each sources as n}<option value={n.id}>
-                    {value(n, "TITL") || n.value || n.id}
-                  </option>{/each}
-              </select>
-            </label>
-            <button
-              type="button"
-              class="border"
-              disabled={!source ||
-                form.rec.children.some(
-                  (n) => n.tag === "SOUR" && n.value === source,
-                )}
-              onclick={() => {
-                form.rec.children.push(node("SOUR", source));
-                source = "";
-              }}
-            >
-              <Plus />Добавить ссылку
-            </button>
-          {/if}
+          <SourceFields {form} record={form.rec} library {editing} />
+          {#each references(tree, form, "SOUR").filter((l) => !form.rec.children.includes(l.citation)) as link}
+            <div><small>{link.context}</small>{link.text}</div>
+          {/each}
           {#if !editing && current}
             <details>
               <summary>События, заметки и источники GEDCOM</summary>
@@ -632,11 +696,21 @@
             {const currentAvatar = $derived(draft.portrait?.id === item.id)}
             <div class="attachment">
               <div class="row">
-                <button class="file" type="button" onclick={() => viewFile(item)}>
+                <button
+                  class="file"
+                  type="button"
+                  onclick={() => viewFile(item)}
+                >
                   {#if photo(f)}<img alt="" src={url(f)} />{:else}<Download
                     />{/if}
                   <span>
-                    {f.name}{#if item.note}<small>{item.note}</small>{/if}<small>
+                    {f.name}{#if item.info}<small>
+                        {[item.info.date, item.info.place]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </small>{/if}{#if item.note}<small>
+                        {item.note}
+                      </small>{/if}<small>
                       {item.document ? "Документ" : "Фотография"}{currentAvatar
                         ? " · Аватар"
                         : ""} · Связано с людьми — {owners(item).length}
@@ -742,7 +816,11 @@
               ? " · Общая заметка"
               : ""}
           </small>
-          <p>{link.text}</p>
+          <NoteTools
+            record={form.library.find((n) => n.id === link.citation.value) ??
+              link.citation}
+            editing={false}
+          />
         </div>
       {:else}<small>Заметок пока нет.</small>{/each}
     </div>
@@ -751,7 +829,7 @@
 
 <style>
   .sheet {
-    width: min(780px, 96vw);
+    width: min(920px, 96vw);
     height: min(880px, 94dvh);
     padding: 0;
     display: flex;
@@ -818,6 +896,8 @@
     font-size: 13px;
   }
   .tabs {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
     padding: 0 12px;
     gap: 2px;
     overflow-x: auto;
@@ -825,7 +905,8 @@
   }
   .tabs button {
     border-radius: 8px 8px 0 0;
-    padding: 13px 10px;
+    padding: 12px 2px;
+    flex-direction: column;
     flex: 1;
     gap: 6px;
     border-bottom: 3px solid transparent;
@@ -837,7 +918,7 @@
     font-weight: 800;
   }
   .tabs span {
-    opacity: 0.7;
+    white-space: nowrap;
   }
   form {
     display: flex;
@@ -861,7 +942,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 15px;
-    padding: 20px;
+    padding: 18px;
     background: var(--surface);
     border-radius: 16px;
     border: 1px solid var(--stroke);
@@ -896,6 +977,18 @@
   }
   .body :global(label) {
     min-width: 0;
+  }
+  .links {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+    gap: 10px 12px;
+    align-items: end;
+  }
+  .wide {
+    grid-column: 1 / -1;
+  }
+  .body .relationship {
+    gap: 10px;
   }
   .tools-row {
     gap: 6px;
@@ -946,12 +1039,90 @@
     justify-self: start;
     padding: 5px;
   }
-  .timeline {
-    margin: 0 0 0 6px;
-    line-height: 1.55;
+  .count {
+    color: var(--accent);
+    background: var(--tint);
+    border-radius: 20px;
+    padding: 3px 9px;
+    font-size: 13px;
   }
-  .timeline small {
+  .timeline {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .timeline li:not(.empty) {
+    display: grid;
+    grid-template-columns: 24% 36px minmax(0, 1fr);
+    gap: 16px;
+    position: relative;
+    padding: 10px 0;
+  }
+  .marker {
+    display: grid;
+    place-items: center;
+    color: var(--accent);
+    background: var(--tint);
+    border-radius: 50%;
+    height: 36px;
+  }
+  .marker.muted {
+    color: inherit;
+    background: var(--page);
+    border: 1px solid var(--stroke);
+  }
+  li:not(:last-child) .marker::after {
+    content: "";
+    position: absolute;
+    top: 50px;
+    bottom: -6px;
+    width: 2px;
+    background: var(--stroke);
+  }
+  .when,
+  .what {
+    padding-top: 6px;
+  }
+  .when {
+    text-align: right;
+    color: var(--accent);
+    font-size: 14px;
     font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .when small,
+  .what span {
+    display: block;
+    font-weight: 400;
+    margin-top: 3px;
+  }
+  .what span,
+  .empty {
+    font-size: 14px;
+    opacity: 0.8;
+  }
+  @media (max-width: 580px) {
+    .timeline li:not(.empty) {
+      grid-template-columns: 36px minmax(0, 1fr);
+      gap: 3px 12px;
+    }
+    .marker {
+      grid-area: 1 / 1 / 3;
+    }
+    .when,
+    .what {
+      text-align: left;
+      padding: 0;
+    }
+    .when:empty {
+      display: none;
+    }
+    .when small {
+      display: inline;
+      margin-left: 8px;
+    }
   }
   p {
     margin: 4px 0;
@@ -1028,6 +1199,68 @@
     margin-right: auto;
     min-width: 0;
   }
+  .body :global(.stacked),
+  .body :global(.fold[open]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .body :global(.fold) {
+    border: 1px solid var(--stroke);
+    padding: 12px 14px;
+    background: var(--surface);
+    border-radius: 12px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .body :global(.fold summary) {
+    font-size: 14px;
+    color: var(--accent);
+    cursor: pointer;
+  }
+  .body :global(.fold[open] > summary) {
+    margin-bottom: 10px;
+  }
+  .body :global(.inline-fields) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: end;
+  }
+  .body :global(.inline-fields label) {
+    flex: 1 1 175px;
+  }
+  .body :global(.remove) {
+    color: var(--accent);
+    font-size: 13px;
+    justify-self: start;
+  }
+  .body :global(.remove:hover) {
+    color: #c4584e;
+  }
+  .body :global(input:not([type="checkbox"])),
+  .body :global(textarea) {
+    background-color: var(--surface);
+    border-radius: 11px;
+  }
+  .body :global(.block:focus-within) {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--stroke));
+  }
+  .buttons {
+    background: var(--surface);
+  }
+  .buttons .primary {
+    min-width: 145px;
+  }
+  @media (max-width: 820px) {
+    .tabs {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .tabs button {
+      flex-direction: row;
+      padding: 7px 0;
+    }
+  }
   @media (max-width: 680px) {
     .identity {
       gap: 7px;
@@ -1040,7 +1273,7 @@
     }
     .tabs {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 0;
       padding: 0 5px;
     }
@@ -1075,7 +1308,11 @@
       padding: 9px 14px;
     }
   }
-  @media (max-width: 460px) {
+  @media (max-width: 540px) {
+    .tabs button {
+      font-size: clamp(10px, 2.8vw, 12px);
+      letter-spacing: -0.2px;
+    }
     .body :global(.pair) {
       grid-template-columns: minmax(0, 1fr);
     }

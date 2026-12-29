@@ -1,10 +1,11 @@
 <script lang="ts">
+  import NameFields from "./NameFields.svelte";
   import Suggestions from "./Suggestions.svelte";
-  import { IdCard, HeartPulse } from "@lucide/svelte";
+  import { IdCard, HeartPulse, NotebookPen } from "@lucide/svelte";
   import { sexText, type Person } from "./tree";
   import type { NameField } from "./names";
   import type { Profile } from "./facts";
-  import { first, node } from "./gedcom";
+  import { first, node, patch } from "./gedcom";
   let {
     draft = $bindable(),
     form = $bindable(),
@@ -16,6 +17,13 @@
     onManual: (field: NameField) => void;
     onSex: (code: string) => void;
   } = $props();
+  function setFaith(v: string) {
+    form.faith = v;
+    const rel = first(form.rec, "RELI");
+    if (rel?.children.length) rel.value = v;
+    else patch(form.rec, "RELI", v);
+    form.faith = first(form.rec, "RELI")?.value ?? "";
+  }
   const faiths = [
     "Православие",
     "Римско-католическая",
@@ -36,49 +44,114 @@
   ];
 </script>
 
-<div class="block">
-  <h3><IdCard />Основные данные</h3>
-  <div class="pair">
-    <label>Имя<input autocomplete="off" bind:value={draft.name} /></label>
-    <label>
-      Фамилия<input oninput={() => onManual("last")} bind:value={draft.last} />
-    </label>
-    <label>
-      Отчество<input
-        oninput={() => onManual("patronymic")}
-        bind:value={draft.patronymic}
-      />
-    </label>
-    <label>Обиходное имя<input bind:value={form.nick} /></label>
-  </div>
-  <fieldset>
-    <legend>Пол</legend>
-    <div class="switch">
-      {#each ["M", "F", "U"] as code}
-        <button
-          type="button"
-          aria-pressed={(["M", "F"].includes(draft.sex) ? draft.sex : "U") ===
-            code}
-          onclick={() => onSex(code)}
-        >
-          {sexText(code)}
-        </button>
-      {/each}
+<div class="basics">
+  <div class="block">
+    <h3><IdCard />Основные данные</h3>
+    <div class="pair">
+      <label>
+        Фамилия<input
+          oninput={() => onManual("last")}
+          bind:value={draft.last}
+        />
+      </label>
+      <label>
+        Девичья фамилия<input
+          oninput={() => onManual("maiden")}
+          bind:value={draft.maiden}
+        />
+      </label>
+      <label>Имя<input autocomplete="off" bind:value={draft.name} /></label>
+      <label>
+        Отчество<input
+          oninput={() => onManual("patronymic")}
+          bind:value={draft.patronymic}
+        />
+      </label>
     </div>
-  </fieldset>
+    <fieldset>
+      <legend>Пол</legend>
+      <div class="switch">
+        {#each ["M", "F", "U"] as code}
+          <button
+            type="button"
+            aria-pressed={(["M", "F"].includes(draft.sex) ? draft.sex : "U") ===
+              code}
+            onclick={() => onSex(code)}
+          >
+            {sexText(code)}
+          </button>
+        {/each}
+      </div>
+    </fieldset>
+    <NameFields {form} editing />
+  </div>
+  <div class="block">
+    <h3><HeartPulse />События жизни</h3>
+    <div class="pair vital">
+      <label>
+        Дата рождения<input
+          placeholder="ДД.ММ.ГГГГ или год"
+          bind:value={draft.born}
+        />
+      </label>
+      <label>
+        Место рождения<input
+          placeholder="Город, село"
+          bind:value={draft.place}
+        />
+      </label>
+    </div>
+    <div class="pair vital">
+      <label>
+        Дата смерти<input
+          placeholder="ДД.ММ.ГГГГ или год"
+          disabled={draft.died === "Y"}
+          value={draft.died === "Y" ? "" : draft.died}
+          oninput={(e) => (draft.died = e.currentTarget.value)}
+        />
+      </label>
+      <label>
+        Место смерти<input
+          placeholder="Город, село"
+          bind:value={draft.deathPlace}
+        />
+      </label>
+    </div>
+    {#if !draft.died || draft.died === "Y"}<label class="unknown">
+        <input
+          type="checkbox"
+          checked={draft.died === "Y"}
+          onchange={(e) => (draft.died = e.currentTarget.checked ? "Y" : "")}
+        />Человек умер, дата неизвестна
+      </label>{/if}
+  </div>
+</div>
+<div class="block">
+  <h3><NotebookPen />О человеке</h3>
+  <label>
+    Биография<textarea
+      placeholder="Коротко о жизни человека"
+      bind:value={form.biography}></textarea>
+  </label>
   <div class="pair">
-    <Suggestions
-      label="Вероисповедание"
-      options={faiths}
-      bind:value={form.faith}
-    />
+    <label>Обиходное имя<input bind:value={form.nick} /></label>
     <label>
-      Девичья фамилия<input
-        oninput={() => onManual("maiden")}
-        bind:value={draft.maiden}
+      Профессия<input
+        bind:value={draft.job}
+        oninput={(e) => {
+          const occ = first(form.rec, "OCCU");
+          if (occ) occ.value = e.currentTarget.value;
+          else if (e.currentTarget.value)
+            form.rec.children.push(node("OCCU", e.currentTarget.value));
+        }}
       />
     </label>
   </div>
+  <Suggestions
+    label="Вероисповедание"
+    options={faiths}
+    bind:value={() => form.faith, setFaith}
+  />
   <div class="flags">
     <label class="unknown">
       <input type="checkbox" bind:checked={form.outside} />Внебрачный ребёнок
@@ -93,47 +166,32 @@
       сведения сохраняются.
     </small>{/if}
 </div>
-<div class="block">
-  <h3><HeartPulse />События жизни</h3>
-  <div class="pair">
-    <label>
-      Дата рождения<input
-        placeholder="ДД.ММ.ГГГГ или год"
-        bind:value={draft.born}
-      />
-    </label>
-    <label>Место рождения<input bind:value={draft.place} /></label>
-    <label>
-      Дата смерти<input
-        placeholder="ДД.ММ.ГГГГ или год"
-        disabled={draft.died === "Y"}
-        value={draft.died === "Y" ? "" : draft.died}
-        oninput={(e) => (draft.died = e.currentTarget.value)}
-      />
-    </label>
-    <label>Место смерти<input bind:value={draft.deathPlace} /></label>
-  </div>
-  {#if !draft.died || draft.died === "Y"}<label class="unknown">
-      <input
-        type="checkbox"
-        checked={draft.died === "Y"}
-        onchange={(e) => (draft.died = e.currentTarget.checked ? "Y" : "")}
-      />Человек умер, дата неизвестна
-    </label>{/if}
-  <label>
-    Профессия<input
-      bind:value={draft.job}
-      oninput={(e) => {
-        const occ = first(form.rec, "OCCU");
-        if (occ) occ.value = e.currentTarget.value;
-        else if (e.currentTarget.value)
-          form.rec.children.push(node("OCCU", e.currentTarget.value));
-      }}
-    />
-  </label>
-</div>
 
 <style>
+  .basics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .basics .block {
+    align-content: start;
+  }
+  @media (max-width: 820px) {
+    .basics {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 10px;
+    }
+  }
+  @media (min-width: 580px) {
+    .vital {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+  }
+  .vital + .vital,
+  .flags {
+    padding-top: 14px;
+    border-top: 1px solid var(--stroke);
+  }
   fieldset {
     margin: 0;
     padding: 0;

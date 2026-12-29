@@ -1,6 +1,6 @@
 [package]
 name = "treeborn"
-version = "0.1.0"
+version = "0.2.0"
 description = "Treeborn"
 edition = "2024"
 

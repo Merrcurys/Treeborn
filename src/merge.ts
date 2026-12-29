@@ -103,13 +103,28 @@ export function merge(a: Tree, b: Tree, links: Record<string, string>) {
       incoming.set(item.id, { ...item, id: crypto.randomUUID() });
     return incoming.get(item.id)!;
   }
+  function withFaces(item: Attachment, tree: Tree, list: N[]) {
+    if (!item.info?.faces.length) return item;
+    return {
+      ...item,
+      info: {
+        ...item.info,
+        faces: item.info.faces.flatMap((f) => {
+          const i = tree.people.findIndex((p) => p.id === f.person);
+          return i < 0 ? [] : [{ ...f, person: list[i].id! }];
+        }),
+      },
+    };
+  }
   for (const [list, t] of [
     [left, a],
     [right, b],
   ] as const)
     t.people.forEach((p, i) => {
       const id = list[i].id!;
-      const attachments = list === right ? p.files.map(importFile) : p.files;
+      const attachments = p.files.map((item) =>
+        withFaces(list === right ? importFile(item) : item, t, list),
+      );
       files.set(id, [...(files.get(id) ?? []), ...attachments]);
       if (p.portrait && !portraits.has(id)) {
         const pos = p.files.findIndex((f) => f.id === p.portrait!.id);
@@ -117,6 +132,10 @@ export function merge(a: Tree, b: Tree, links: Record<string, string>) {
           portraits.set(id, { ...p.portrait, id: attachments[pos].id });
       }
     });
+  walk(right, (n) => {
+    if (n.tag === "_FILEID" && incoming.has(n.value))
+      n.value = incoming.get(n.value)!.id;
+  });
   for (const n of right) {
     const dest = join.get(n);
     if (dest) combine(dest, n);

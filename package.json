@@ -1,6 +1,6 @@
 {
   "name": "treeborn",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Локальное приложение для семейного дерева и семейного архива",
   "type": "module",
   "scripts": {
@@ -11,7 +11,7 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "tauri": "tauri",
-    "test": "node --experimental-strip-types tests/branches.test.mjs && node tests/exchange.mjs && node tests/smoke.mjs && node tests/features.mjs && node tests/map.mjs && node tests/transfer-ui.mjs && node tests/life.mjs && node tests/family-ui.mjs && node tests/media.mjs && node tests/library.mjs && node tests/updates.mjs"
+    "test": "node --experimental-strip-types tests/branches.test.mjs && node tests/exchange.mjs && node tests/smoke.mjs && node tests/features.mjs && node tests/map.mjs && node tests/transfer-ui.mjs && node tests/life.mjs && node tests/profile.mjs && node tests/family-ui.mjs && node tests/media.mjs && node tests/library.mjs && node tests/updates.mjs"
   },
   "license": "GPL-3.0-only",
   "dependencies": {

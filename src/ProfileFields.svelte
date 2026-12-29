@@ -2,6 +2,10 @@
   import {
     type Profile,
     options,
+    attributes,
+    factOptions,
+    familyOptions,
+    ensure,
     eventNames,
     value,
     factName,
@@ -9,31 +13,58 @@
     setValue,
     labelDate,
   } from "./facts";
+  import EventDetails from "./EventDetails.svelte";
+  import NoteTools from "./NoteTools.svelte";
+  import { tick } from "svelte";
   import { first, node } from "./gedcom";
-  import { full, type RecordNode as N, type Tree } from "./tree";
+  import { full, type RecordNode as N, type Person, type Tree } from "./tree";
   import { Plus, Trash2 } from "@lucide/svelte";
   let {
     form = $bindable(),
     tree,
+    draft,
+    editing,
     tab,
     job = $bindable(),
     note = $bindable(),
   }: {
     form: Profile;
     tree: Tree;
+    draft: Person;
+    editing: boolean;
     tab: string;
     job?: string;
     note: string;
   } = $props();
-  let kind = $state("CHR"),
+  const facts = $derived(tab === "Факты");
+  const items = $derived(
+    form.rec.children.filter(
+      (n) =>
+        Object.hasOwn(eventNames, n.tag) &&
+        !["BIRT", "DEAT"].includes(n.tag) &&
+        attributes.includes(n.tag) === facts,
+    ),
+  );
+  let kind = $state(""),
     which = $state(0);
-  function add(rec: N, code: string) {
+  let added = $state.raw<N>();
+  async function add(rec: N, code: string) {
     const [tag, type] = code.split(":");
+    if (tag === "RELI" && form.faith && !first(rec, tag))
+      rec.children.push(node(tag, form.faith));
     rec.children.push(node(tag, "", type ? [node("TYPE", type)] : []));
+    added = rec.children.at(-1);
+    await tick();
+    const card = document.querySelector<HTMLElement>(".sheet .fact.new-event");
+    card?.scrollIntoView({ block: "nearest" });
+    card?.querySelector("input")?.focus();
+    added = undefined;
   }
   function remove(rec: N, n: N) {
     if (n.tag === "OCCU" && first(rec, "OCCU") === n)
       job = rec.children.filter((c) => c.tag === "OCCU")[1]?.value || "";
+    if (n.tag === "RELI" && first(rec, "RELI") === n)
+      form.faith = rec.children.filter((c) => c.tag === "RELI")[1]?.value || "";
     rec.children = rec.children.filter((c) => c !== n);
   }
   function vitalNote(tag: string) {
@@ -52,6 +83,7 @@
 
 {#snippet notes(rec: N, primary = false)}
   {#each textNotes(rec).slice(primary ? 1 : 0) as n (n)}
+    <NoteTools record={n} editing />
     <div class="row">
       <label>
         Дополнительная заметка<textarea bind:value={n.value}></textarea>
@@ -74,51 +106,77 @@
   </button>
 {/snippet}
 {#snippet editor(rec: N, n: N)}
-  <div class="fact">
+  <div class={["fact", { "new-event": added === n }]}>
     <div class="row">
-      <b>{factName(n)}</b><button
-        type="button"
-        title="Убрать событие"
-        onclick={() => remove(rec, n)}
-      >
-        <Trash2 />
-      </button>
+      <b>{factName(n)}</b>{#if editing}<button
+          type="button"
+          title={facts ? "Убрать факт" : "Убрать событие"}
+          onclick={() => remove(rec, n)}
+        >
+          <Trash2 />
+        </button>
+      {/if}
     </div>
-    {#if ["EVEN", "FACT", "EDUC"].includes(n.tag)}<label>
-        Вид события<input
-          value={value(n, "TYPE") ? factName(n) : ""}
-          onchange={(e) => setValue(n, "TYPE", e.currentTarget.value)}
-        />
-      </label>{/if}
-    {#if !["CHR", "BAPM", "BURI", "CREM", "MARR", "DIV", "RESI", "ADOP", "EMIG", "IMMI", "NATU", "RETI", "GRAD"].includes(n.tag)}
-      <label>
-        Сведения<input
-          value={n.value}
-          oninput={(e) => {
-            n.value = e.currentTarget.value;
-            if (n.tag === "OCCU" && first(rec, "OCCU") === n) job = n.value;
-          }}
-        />
-      </label>{/if}
-    <div class="pair">
-      <label>
-        Дата<input
-          placeholder="ДД.ММ.ГГГГ или год"
-          value={labelDate(n)}
-          onchange={(e) => setValue(n, "DATE", e.currentTarget.value)}
-        />
-      </label>
-      <label>
-        Место<input
-          value={value(n, "PLAC")}
-          onchange={(e) => setValue(n, "PLAC", e.currentTarget.value)}
-        />
-      </label>
-    </div>
-    {@render notes(n)}
+    {#if editing}
+      {#if ["EVEN", "FACT", "EDUC", "IDNO"].includes(n.tag)}<label>
+          {facts ? "Вид факта" : "Вид события"}<input
+            value={value(n, "TYPE") ? factName(n) : ""}
+            onchange={(e) => setValue(n, "TYPE", e.currentTarget.value)}
+          />
+        </label>{/if}
+      {#if facts || ["OCCU", "EDUC", "EVEN", "RESI"].includes(n.tag)}
+        <label>
+          Сведения<input
+            value={n.value}
+            oninput={(e) => {
+              n.value = e.currentTarget.value;
+              if (n.tag === "RELI" && first(rec, "RELI") === n)
+                form.faith = n.value;
+              if (n.tag === "OCCU" && first(rec, "OCCU") === n) job = n.value;
+            }}
+          />
+        </label>{/if}
+      <div class="pair">
+        <label>
+          Дата<input
+            placeholder="ДД.ММ.ГГГГ или год"
+            value={labelDate(n)}
+            onchange={(e) => setValue(n, "DATE", e.currentTarget.value)}
+          />
+        </label>
+        <label>
+          Место<input
+            value={value(n, "PLAC")}
+            onchange={(e) => setValue(n, "PLAC", e.currentTarget.value)}
+          />
+        </label>
+      </div>
+      {@render notes(n)}
+    {:else}
+      {#if n.value && n.value !== "Y"}<b>{n.value}</b>{/if}
+      <small>
+        {[labelDate(n), value(n, "PLAC")].filter(Boolean).join(" · ")}
+      </small>
+      {#each textNotes(n) as record}<NoteTools
+          {record}
+          editing={false}
+        />{/each}
+    {/if}
+    <EventDetails record={n} {form} {draft} {tree} {editing} />
   </div>
 {/snippet}
 {#if tab === "Заметки"}
+  {#if textNotes(form.rec)[0]}<NoteTools
+      record={textNotes(form.rec)[0]}
+      editing
+    />
+  {:else}<button
+      type="button"
+      class="border"
+      onclick={() => form.rec.children.push(node("NOTE", note))}
+    >
+      Добавить заголовок и категорию
+    </button>{/if}
   <label>Основная заметка<textarea bind:value={note}></textarea></label>
   {@render notes(form.rec, true)}
   <details>
@@ -138,62 +196,120 @@
     {/each}
   </details>
 {:else}
-  <small>
-    Даты можно указать приблизительно или периодом, например «Около 1950» или «С
-    1979 по 1985».
-  </small>
-  {#each form.rec.children.filter((n) => Object.hasOwn(eventNames, n.tag) && !["BIRT", "DEAT", "RELI"].includes(n.tag)) as n (n)}
-    {@render editor(form.rec, n)}
-  {/each}
-  {#each form.family as f}
-    {#each f.rec.children.filter( (n) => Object.hasOwn(eventNames, n.tag) ) as n (n)}
-      {@render editor(f.rec, n)}
-    {/each}
-  {/each}
-  <div class="stack">
-    <label>
-      Событие<select bind:value={kind}>
-        {#each Object.entries(options) as [key, title]}<option value={key}>
-            {title}
-          </option>{/each}
-        {#if form.family.length}<option value="MARR">Брак</option><option
-            value="DIV"
-          >
-            Развод
-          </option>{/if}
-      </select>
-    </label>
-    {#if ["MARR", "DIV"].includes(kind)}
+  {#if editing}
+    <small>
+      Даты можно указать приблизительно или периодом, например «Около 1950» или
+      «С 1979 по 1985».
+    </small>
+    <div class="new-fact">
       <label>
-        Семья<select bind:value={which}>
-          {#each form.family as item, i}<option value={i}>
-              {tree.families[item.i].parents
-                .map((id) => full(tree.people.find((p) => p.id === id)!))
-                .join(" · ")}
+        {facts ? "Факт" : "Событие"}<select
+          aria-label={facts ? "Факт" : "Событие"}
+          bind:value={kind}
+        >
+          <option value="">Выберите из списка</option>
+          {#each Object.entries(facts ? factOptions : options).filter(([key]) => facts || !attributes.includes(key)) as [key, title]}<option
+              value={key}
+            >
+              {title}
             </option>{/each}
+          {#if !facts && form.family.length}{#each familyOptions as tag}<option
+                value={tag}
+              >
+                {eventNames[tag]}
+              </option>{/each}{/if}
         </select>
       </label>
-    {/if}
-    <button
-      type="button"
-      class="border"
-      onclick={() =>
-        add(
-          ["MARR", "DIV"].includes(kind) ? form.family[which].rec : form.rec,
-          kind,
-        )}
-    >
-      <Plus />Добавить событие
-    </button>
-  </div>
+      {#if familyOptions.includes(kind)}
+        <label>
+          Семья<select bind:value={which}>
+            {#each form.family as item, i}<option value={i}>
+                {tree.families[item.i].parents
+                  .map((id) => full(tree.people.find((p) => p.id === id)!))
+                  .join(" · ")}
+              </option>{/each}
+          </select>
+        </label>
+      {/if}
+      <button
+        type="button"
+        class="primary"
+        disabled={!kind}
+        onclick={() =>
+          add(
+            familyOptions.includes(kind) ? form.family[which].rec : form.rec,
+            kind,
+          )}
+      >
+        <Plus />{facts ? "Добавить факт" : "Добавить событие"}
+      </button>
+    </div>
+  {/if}
+  {#each items as n (n)}
+    {@render editor(form.rec, n)}
+  {:else}{#if facts}<small>
+        Здесь появятся сведения о внешности, происхождении, вероисповедании и
+        другие факты.
+      </small>{/if}{/each}
+  {#if !facts}
+    {#each ["BIRT", "DEAT"] as tag}
+      {const vital = $derived(first(form.rec, tag))}
+      {#if vital || editing}
+        <div class="stacked">
+          <b>{eventNames[tag]}</b>
+          {#if vital}<EventDetails
+              record={vital}
+              {form}
+              {tree}
+              {draft}
+              {editing}
+            />
+          {:else}<button
+              class="border"
+              type="button"
+              onclick={() => ensure(form.rec, tag)}
+            >
+              Добавить подробности
+            </button>{/if}
+        </div>
+      {/if}
+    {/each}
+    {#each form.family as f}
+      {#if f.rec.children.some((n) => Object.hasOwn(eventNames, n.tag))}
+        <b>
+          {tree.families[f.i].parents
+            .map((id) => full(tree.people.find((p) => p.id === id)!))
+            .join(" · ")}
+        </b>
+      {/if}
+      {#each f.rec.children.filter( (n) => Object.hasOwn(eventNames, n.tag) ) as n (n)}
+        {@render editor(f.rec, n)}
+      {/each}
+    {/each}
+  {/if}
 {/if}
 
 <style>
+  .new-fact {
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .new-fact label {
+    flex: 1 1 200px;
+  }
+  .new-fact button {
+    min-height: 44px;
+  }
+  .fact:focus-within {
+    border-color: var(--accent);
+  }
   .fact,
   .stack {
     display: grid;
     gap: 10px;
-    margin-top: 12px;
+    margin-top: 4px;
   }
   .fact {
     padding: 12px;

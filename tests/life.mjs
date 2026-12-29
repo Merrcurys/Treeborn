@@ -179,6 +179,13 @@ try {
   await p.locator(".day .event").first().click();
   await p.locator(".timeline").waitFor();
   await tab("События");
+  assert.match(
+    await p
+      .locator(".timeline li")
+      .filter({ hasText: "Университет" })
+      .innerText(),
+    /19 лет/,
+  );
   assert.match(await p.locator(".timeline").innerText(), /01\.09\.2010/);
   assert.match(await sheet.innerText(), /С 1979 по 1986/);
   await tab("Обзор");

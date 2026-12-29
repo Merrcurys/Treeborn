@@ -118,10 +118,30 @@ try {
   const people = p.locator(".four strong").first();
   const total = Number(await people.innerText());
   assert.ok(total > 0);
+  const checkChart = async (expected) => {
+    assert.equal(Number(await p.locator(".ring b").innerText()), expected);
+    assert.equal(
+      await p.locator(".ring img").evaluate((img) => img.naturalWidth > 0),
+      true,
+    );
+    const parts = await p.locator(".part b").allTextContents();
+    assert.equal(
+      parts.reduce((sum, n) => sum + Number(n), 0),
+      expected,
+    );
+  };
+  await checkChart(total);
+  if (!process.argv[2]) {
+    await p.locator(".record").first().click();
+    await p.locator(".sheet").waitFor();
+    await p.keyboard.press("Escape");
+    assert.ok(await p.locator(".groups .line").count());
+  }
   for (const t of ["Предки", "Население", "Имена", "Места", "Занятия", "Обзор"])
     await p.locator(".tabs").getByText(t, { exact: true }).click();
   await p.getByText("Кровные родственники", { exact: true }).click();
   const blood = Number(await people.innerText());
+  await checkChart(blood);
   assert.ok(blood > 0 && blood <= total);
   if (!process.argv[2]) assert.ok(blood < total);
   await p.getByTitle("Дерево", { exact: true }).click();

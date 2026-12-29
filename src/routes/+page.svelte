@@ -8,7 +8,7 @@
   import { linkRelative } from "../relatives";
   import PersonSheet from "../PersonSheet.svelte";
   import Problems from "../Problems.svelte";
-  import { profile, commitProfile, value, type Profile } from "../facts";
+  import { profile, removeAssociations, commitProfile, value, type Profile } from "../facts";
   import { first } from "../gedcom";
   import { localDate } from "../dates";
   import { anonymousNames } from "../anonymous";
@@ -146,7 +146,8 @@
     type Person,
     type Tree,
   } from "../tree";
-  import { archive, ged, download, importData, database } from "../io";
+  import { archive, ged, download, importData, database, InventoryError } from "../io";
+  let diagnosis = $state.raw<InventoryError>();
   import ImportReport from "../ImportReport.svelte";
   let missing = $state(0),
     restoring = $state(false),
@@ -297,6 +298,7 @@
       [
         personTitle(p),
         p.maiden,
+        ...(p.record?.children.filter(n=>n.tag==="NAME").map(n=>n.value.replaceAll("/",""))??[]),
         p.record && value(first(p.record, "NAME"), "NICK"),
       ].some((text) => text?.toLowerCase().includes(query.toLowerCase())),
     ),
@@ -418,6 +420,7 @@
     }
   }
   function close() {
+    diagnosis = undefined;
     panel = menu = "";
     query = "";
   }
@@ -534,6 +537,7 @@
     persist();
   }
   function remove() {
+    if (current) removeAssociations(tree, current);
     tree.people = tree.people.filter((p) => p.id !== selected);
     tree.families = tree.families
       .map((f) => ({
@@ -574,7 +578,10 @@
       restoring = false;
       show("Импорт дерева");
     } catch (e) {
-      fail(e);
+      if (e instanceof InventoryError) {
+        show("Проверка файла");
+        diagnosis = e;
+      } else fail(e);
     } finally {
       busy = false;
     }
@@ -742,6 +749,8 @@
 {:else if page === "Проблемы"}<Problems {tree} {open} />
 {:else if page === "Статистика"}<Stats
     {tree}
+    {avatar}
+    showPerson={open}
     root={root?.id || ""}
   />{:else if page !== "Дерево"}{#key page}<Explore
       {tree}
@@ -1177,6 +1186,30 @@
             человека и его файлы.
           </p>
           <button class="primary" onclick={remove}>Удалить</button>
+        {:else if panel === "Проверка файла" && diagnosis}
+          <p>Количество записей в файле не совпадает с сохранённой описью.</p>
+          <ul>{#each diagnosis.differences as line}<li>{line}</li>{/each}</ul>
+          {#if diagnosis.events.length}
+            <strong>События есть в записях GEDCOM, но отсутствуют в списке событий карточки</strong>
+            <ul>{#each diagnosis.events as event}<li>{event}</li>{/each}</ul>
+          {/if}
+          {#if diagnosis.repaired}
+            <p>После восстановления связей все показатели совпадают. Исправление применяется только к копии в памяти. На следующем шаге выберите способ импорта.</p>
+          {:else}
+            <p>Безопасно восстановить все данные не удалось. Выберите другую копию дерева. Исходный файл и текущее дерево не изменены.</p>
+          {/if}
+          <div class="row wrap" style="margin-top: 20px">
+            <button onclick={close}>Отмена</button>
+            {#if diagnosis.repaired}
+              <button class="primary" onclick={() => {
+                if (!diagnosis?.repaired) return;
+                pending = diagnosis.repaired;
+                missing = 0;
+                restoring = false;
+                show("Импорт дерева");
+              }}>Исправить и продолжить</button>
+            {/if}
+          </div>
         {:else if panel === "Импорт дерева" || panel === "Резервная копия"}
           <ImportReport
             {tree}

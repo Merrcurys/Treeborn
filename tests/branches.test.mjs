@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { kinship } from "../src/kinship.ts";
+import { kinship, kinshipStats } from "../src/kinship.ts";
 import { layout } from "../src/layout.ts";
 
 const person = (id, sex = "M") => ({ id: String(id), sex, name: String(id) });
@@ -23,6 +23,11 @@ const t = {
     family([13, 14], [15]),
   ],
 };
+const stats = kinshipStats(t, "10", t.people);
+assert.deepEqual([stats.close, stats.distant, stats.other], [2, 10, 4]);
+assert.equal(stats.groups.reduce((n, group) => n + group.total, 0), 12);
+assert.equal(stats.groups.find(g => g.title === "Двоюродные дедушки и бабушки").men, 1);
+assert.equal(stats.groups.find(g => g.title === "Троюродные дяди и тёти").women, 1);
 const labels = kinship(t, "10");
 for (const [id, title] of Object.entries({
   0: "Прапрадед",

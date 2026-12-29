@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { full, year, type Tree } from "./tree";
+  import { full, year, type Person, type Tree } from "./tree";
+  import type { Snippet } from "svelte";
+  import { kinshipStats } from "./kinship";
+  import { bounds, localDate, sortDate, lifeDates } from "./dates";
   import { connections, eventDate } from "./events";
   import { filterTree } from "./view";
   import {
@@ -9,7 +12,17 @@
     Layers,
     CalendarDays,
   } from "@lucide/svelte";
-  let { tree, root }: { tree: Tree; root: string } = $props();
+  let {
+    tree,
+    root,
+    avatar,
+    showPerson,
+  }: {
+    tree: Tree;
+    root: string;
+    avatar: Snippet<[Person]>;
+    showPerson: (p: Person) => void;
+  } = $props();
   let tab = $state(0),
     scope = $state(0);
   let links = $derived(connections(tree, root));
@@ -60,7 +73,7 @@
   let born = $derived(
     people
       .filter((p) => Number(year(p.born)))
-      .sort((a, b) => +year(a.born) - +year(b.born)),
+      .sort((a, b) => sortDate(a.born) - sortDate(b.born)),
   );
   let years = $derived(
     people.flatMap((p) => [+year(p.born), +year(p.died)]).filter(Boolean),
@@ -78,11 +91,14 @@
   let ages = $derived(
     dead
       .flatMap((p) => {
-        const a = eventDate(p.born),
-          b = eventDate(p.died);
-        return a?.year && b?.year && b.year >= a.year
-          ? [{ p, age: b.year - a.year - Number(b.key < a.key) }]
-          : [];
+        const a = bounds(p.born),
+          b = bounds(p.died);
+        if (!a || !b || b.hi < a.lo) return [];
+        const approximate = a.lo !== a.hi || b.lo !== b.hi;
+        const age = approximate
+          ? b.year - a.year
+          : Math.floor((b.lo - a.lo) / 10000);
+        return [{ p, age, approximate }];
       })
       .filter((v) => v.age >= 0)
       .sort((a, b) => b.age - a.age),
@@ -100,15 +116,73 @@
       .sort((a, b) => b.n - a.n),
   );
   let first = $derived(people.map((p) => p.name.split(" ")[0]));
-  let records = $derived([
-    ["Первое рождение", born[0], year(born[0]?.born || "")],
-    ["Последнее рождение", born.at(-1), year(born.at(-1)?.born || "")],
-    ["Самая долгая жизнь по полным датам", ages[0]?.p, ages[0]?.age],
+  const center = $derived(tree.people.find((p) => p.id === root));
+  const kin = $derived(kinshipStats(tree, root, people));
+  const parts = $derived([
+    ["Близкие родственники", kin.close, "#28745f"],
+    ["Дальние родственники", kin.distant, "#97b46b"],
+    ["Остальные", kin.other, "#b7c1bd"],
+  ] as const);
+  const ring = $derived.by(() => {
+    if (!people.length) return "var(--stroke)";
+    let end = 0;
+    return (
+      "conic-gradient(" +
+      parts
+        .map(([, n, color]) => {
+          const start = end;
+          end += (100 * n) / people.length;
+          return color + " " + start + "% " + end + "%";
+        })
+        .join(",") +
+      ")"
+    );
+  });
+  const decimal = new Intl.NumberFormat("ru", { maximumFractionDigits: 1 });
+  const parents = $derived(children.filter((c) => c.n));
+  const oldest = $derived(
+    [...ancestors].sort(
+      (a, b) => b.d - a.d || sortDate(a.p.born) - sortDate(b.p.born),
+    )[0],
+  );
+  const lifespan = (p?: Person) =>
+    p
+      ? lifeDates(
+          localDate(p.born, p.birthText),
+          localDate(p.died, p.deathText),
+        )
+      : "";
+  function latestBirth(p?: Person) {
+    if (!p || p.died) return lifespan(p);
+    const birth = bounds(p.born);
+    const today = new Date();
+    const key =
+      today.getFullYear() * 10000 +
+      (today.getMonth() + 1) * 100 +
+      today.getDate();
+    if (!birth || birth.lo !== birth.hi || key < birth.lo) return lifespan(p);
+    return (
+      lifespan(p) +
+      " · Полных лет на сегодня · " +
+      Math.floor((key - birth.lo) / 10000)
+    );
+  }
+  const records = $derived([
     [
-      "Больше всего детей",
-      children[0]?.n ? children[0].p : undefined,
-      children[0]?.n,
+      "Самый дальний предок",
+      oldest?.p,
+      oldest ? oldest.d + " покол. до точки отсчёта" : "",
     ],
+    ["Самое раннее рождение", born[0], lifespan(born[0])],
+    ["Самое позднее рождение", born.at(-1), latestBirth(born.at(-1))],
+    [
+      "Долгожитель",
+      ages[0]?.p,
+      ages[0]
+        ? (ages[0].approximate ? "Лет · ≈ " : "Полных лет · ") + ages[0].age
+        : "",
+    ],
+    ["Больше всего детей", parents[0]?.p, "Детей · " + parents[0]?.n],
   ] as const);
   let completion = $derived([
     ["Дата рождения", people.filter((p) => p.born).length, people.length],
@@ -124,6 +198,14 @@
   ] as const);
 </script>
 
+{#snippet split(m: number, w: number, total: number)}
+  {#if m}<small title="Мужчины">♂ {m}</small>{/if}
+  {#if w}<small title="Женщины">♀ {w}</small>{/if}
+  {#if total > m + w}<small title="Пол неизвестен">
+      ? {total - m - w}
+    </small>{/if}
+  <b>{total}</b>
+{/snippet}
 {#snippet ranking(title: string, values: string[], limit = Infinity)}
   <div class="surface">
     <h3>{title}</h3>
@@ -165,6 +247,100 @@
           <div class="row">{title}<Icon /></div>
           <strong>{value}</strong>
         </div>{/each}
+    </div>
+    <div class="surface overview">
+      <div
+        class="ring"
+        style:background={ring}
+        role="img"
+        aria-label={"Всего человек · " + people.length}
+      >
+        <div><img src="/tree.svg" alt="Treeborn" /><b>{people.length}</b></div>
+      </div>
+      <div>
+        <h3>
+          Родство{#if center}
+            · {full(center) || "Без имени"}{/if}
+        </h3>
+        <div class="line">
+          <span>Всего человек</span>{@render split(
+            men.length,
+            women.length,
+            people.length,
+          )}
+        </div>
+        {#each parts as [title, n, color]}
+          <div class="line part">
+            <i style:background={color}></i><span>{title}</span><b>{n}</b>
+          </div>
+        {/each}
+        <div class="line">
+          <span>Средняя продолжительность жизни, лет</span><b>
+            {ages.length
+              ? (ages.some((a) => a.approximate) ? "≈ " : "") +
+                decimal.format(
+                  ages.reduce((s, v) => s + v.age, 0) / ages.length,
+                )
+              : "—"}
+          </b>
+        </div>
+        <div class="line">
+          <span>В среднем детей на родителя</span><b>
+            {parents.length
+              ? decimal.format(
+                  parents.reduce((s, v) => s + v.n, 0) / parents.length,
+                )
+              : "—"}
+          </b>
+        </div>
+        <div class="line">
+          <span>Максимум детей</span><b>{children[0]?.n ?? "—"}</b>
+        </div>
+        <details>
+          <summary>Как считаются показатели</summary>
+          <p>
+            Близкие — родители, дети, супруги, братья, сёстры, бабушки, дедушки
+            и внуки. Дальние — другие родственники по линиям родителей и детей.
+            Остальные включают самого человека, от которого считается родство,
+            если он входит в выборку.
+          </p>
+          <p>
+            Продолжительность жизни рассчитана в полных годах. Если известны
+            только годы или месяцы рождения и смерти, берём разницу лет и
+            отмечаем результат знаком ≈. Дети учитываются в пределах выборки,
+            каждый ребёнок у родителя один раз.
+          </p>
+        </details>
+      </div>
+    </div>
+    <div class="grid two">
+      <div class="surface">
+        <h3>О людях на дереве</h3>
+        {#each records as [title, p, value]}
+          {#if p}
+            <button class="record" onclick={() => showPerson(p)}>
+              {@render avatar(p)}
+              <span>
+                <small>{title}</small><b>{full(p) || "Без имени"}</b><small>
+                  {value}
+                </small>
+              </span>
+            </button>
+          {:else}<div class="line">
+              <span>{title}</span><small>Нет данных</small>
+            </div>{/if}
+        {/each}
+      </div>
+      <div class="surface">
+        <h3>По степени родства</h3>
+        <div class="groups">
+          {#each kin.groups as g}
+            <div class="line">
+              <span>{g.title}</span>{@render split(g.men, g.women, g.total)}
+            </div>
+          {:else}<small>Нет известных связей</small>{/each}
+        </div>
+      </div>
     </div>
     <div class="grid wide">
       <div class="surface">
@@ -209,12 +385,6 @@
         7,
       )}
     </div>
-    <h3>Рекорды</h3>
-    <div class="grid four">
-      {#each records as [title, p, value]}<div class="surface">
-          {title}<strong>{p ? value : "—"}</strong>{p ? full(p) : ""}
-        </div>{/each}
-    </div>
   {:else if tab === 1}
     <div class="grid two">
       <div class="surface">
@@ -253,7 +423,7 @@
     <div class="grid two">
       {@render ranking(
         "Возраст смерти по полным датам",
-        ages.map((a) => String(a.age)),
+        ages.filter((a) => !a.approximate).map((a) => String(a.age)),
       )}{@render ranking(
         "Месяцы рождения",
         people.flatMap((p) => {
@@ -291,6 +461,126 @@
 </main>
 
 <style>
+  .overview {
+    display: grid;
+    grid-template-columns: minmax(220px, 2fr) minmax(0, 3fr);
+    gap: 24px;
+    align-items: center;
+    margin-bottom: 16px;
+  }
+  .ring {
+    width: min(88%, 270px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    justify-self: center;
+  }
+  .ring div {
+    width: 72%;
+    height: 72%;
+    border-radius: 50%;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    font-size: clamp(24px, 3vw, 36px);
+    color: var(--accent);
+  }
+  .ring img {
+    width: 40%;
+    margin-bottom: 4px;
+  }
+  :global(.dark) .ring img {
+    filter: brightness(1.9);
+  }
+  .line,
+  .record {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 0;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .line + .line:not(.part),
+  .record + .record {
+    border-top: 1px solid var(--stroke);
+  }
+  .line span {
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
+  .line b {
+    min-width: 2ch;
+    text-align: right;
+  }
+  .line small {
+    border-radius: 20px;
+    background: var(--page);
+    padding: 3px 8px;
+    white-space: nowrap;
+  }
+  .line i {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .groups {
+    max-height: 430px;
+    overflow: auto;
+    scrollbar-width: thin;
+    padding-right: 6px;
+  }
+  .record {
+    width: 100%;
+    text-align: left;
+    justify-content: start;
+    padding: 10px 6px;
+    gap: 14px;
+    white-space: normal;
+  }
+  .record span {
+    display: grid;
+    gap: 4px;
+    overflow-wrap: anywhere;
+  }
+  .record:hover {
+    background: var(--tint);
+  }
+  .record :global(.avatar) {
+    flex: none;
+    width: 46px;
+    height: 46px;
+  }
+  details {
+    margin-top: 8px;
+    font-size: 13px;
+  }
+  summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 700;
+  }
+  @media (max-width: 800px) {
+    .overview {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+    }
+    .ring {
+      width: 180px;
+    }
+    .line {
+      gap: 4px;
+      font-size: 13px;
+    }
+    .line small {
+      padding: 2px 4px;
+    }
+  }
+
   .tabs {
     display: flex;
     gap: 8px;

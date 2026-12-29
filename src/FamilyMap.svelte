@@ -21,11 +21,26 @@
   }: { tree: Tree; open: (p: Person) => void; persist: () => void } = $props();
   let host: HTMLDivElement;
   let map = $state.raw<L.Map>();
+  const years = [
+    1650, 1700, 1715, 1783, 1800, 1815, 1871, 1872, 1873, 1878, 1879, 1880,
+    1900, 1914, 1920, 1930, 1938, 1945, 1960, 1994, 2000, 2010, 2012,
+  ];
+  const currentYear = new Date().getFullYear();
+  const mapYears = [...years, currentYear];
+  function nearest(date: string) {
+    const target = Number(date.match(/\b\d{4}\b/)?.[0]);
+    if (!target) return;
+    return mapYears.reduce((best, y) =>
+      Math.abs(y - target) < Math.abs(best - target) ? y : best,
+    );
+  }
+  let byPeriod = $state(false);
   let year = $state(2010),
     online = $state(true),
     error = $state(""),
     query = $state(""),
     filter = $state("");
+  const period = $derived(byPeriod ? (online ? currentYear : year) : null);
   let group = $state(""),
     active = $state.raw<Entry>(),
     draft = $state<Site>(),
@@ -38,6 +53,7 @@
   let visible = $derived(
     rows.filter(
       (r) =>
+        (!period || nearest(r.site.date) === period) &&
         (!filter || r.site.kind === filter) &&
         [r.name, r.site.place, localDate(r.site.date, r.site.dateText)]
           .join(" ")
@@ -116,6 +132,7 @@
         const response = await fetch("/maps/" + file + ".geojson", {
           signal: controller.signal,
         });
+        if (!response.ok) throw new Error(String(response.status));
         return response.json();
       }),
     )
@@ -234,6 +251,8 @@
   $effect(() => {
     filter;
     query;
+    period;
+    if (untrack(() => !!draft)) return;
     group = "";
     active = undefined;
     untrack(fit);
@@ -318,27 +337,38 @@
     draft = undefined;
     active = undefined;
     query = filter = group = "";
+    if (period && nearest(date.date) !== period) byPeriod = false;
     focus(point);
   }
 </script>
 
 <div class="row wrap">
   <h2><MapPin /> Карта семьи</h2>
-  <div class="seg">
-    {#each [1800, 1900, 2010] as y}
-      <button
-        aria-pressed={!online && year === y}
-        onclick={() => {
-          online = false;
-          year = y;
-        }}
-      >
-        {y}
-      </button>
-    {/each}
+  <div class="layers">
+    <select
+      aria-label="Исторические границы"
+      value={online ? "" : year}
+      onchange={(e) => {
+        year = Number(e.currentTarget.value);
+        online = false;
+      }}
+    >
+      <option disabled value="">Исторические границы</option>
+      {#each years as y}
+        <option value={y}>Границы · {y} г.</option>
+      {/each}
+    </select>
     <button aria-pressed={online} onclick={() => (online = true)}>
-      Современная карта · {new Date().getFullYear()}
+      Современная карта · {currentYear}
     </button>
+    <select
+      aria-label="Период событий"
+      bind:value={byPeriod}
+      disabled={!!draft}
+    >
+      <option value={false}>Все события</option>
+      <option value={true}>Только события этой эпохи</option>
+    </select>
   </div>
   <button
     class="primary"
@@ -356,7 +386,10 @@
       {#if online}OpenStreetMap · Сервис получает область просмотра. Имена и
         записи остаются на устройстве.
       {:else}Границы на {year} г. · A. Ourednik, Historical Basemaps · Города и водоёмы
-        современные. Для улиц включите онлайн-карту.{/if}
+        современные.
+      {/if}
+      {#if period}События с известным годом отнесены к ближайшей карте.{:else if !online}Для
+        улиц включите онлайн-карту.{/if}
     </div>
     {#if error}<p role="alert">{error}</p>{/if}
   </div>
@@ -485,6 +518,26 @@
 </div>
 
 <style>
+  .layers {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .layers select,
+  .layers button {
+    width: auto;
+    font-size: 14px;
+    min-height: 42px;
+    border-radius: 12px;
+  }
+  .layers button[aria-pressed="true"],
+  .layers:has(button[aria-pressed="false"]) select {
+    background-color: var(--tint);
+    color: var(--accent);
+    font-weight: 700;
+  }
+
   .mapgrid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(315px, 30%);

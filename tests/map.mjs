@@ -7,7 +7,9 @@ const file = process.argv[2];
 const buffer = file
   ? await readFile(file)
   : Buffer.from(
-      "0 @I1@ INDI\n1 NAME Test /Example/\n1 BIRT\n2 DATE 1800\n2 PLAC Москва\n1 BURI\n2 PLAC Cemetery\n0 @I2@ INDI\n1 NAME Test /Two/\n0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n1 MARR\n2 PLAC Омск\n3 MAP\n4 LATI S20\n4 LONG W40\n0 TRLR\n",
+      "0 @I1@ INDI\n1 NAME Test /Example/\n1 BIRT\n2 DATE 1810\n2 PLAC Москва\n1 BURI\n2 PLAC Cemetery\n0 @I2@ INDI\n1 NAME Test /Two/\n0 @F1@ FAM\n1 HUSB @I1@\n1 WIFE @I2@\n1 MARR\n2 DATE " +
+        new Date().getFullYear() +
+        "\n2 PLAC Омск\n3 MAP\n4 LATI S20\n4 LONG W40\n0 TRLR\n",
     );
 const count = (str, re) => [...str.matchAll(re)].length;
 const expected = count(buffer.toString(), /^2 PLAC /gm);
@@ -59,13 +61,43 @@ try {
   await page.locator(".family-pin").first().waitFor();
   if (!file) assert.equal(await page.locator(".family-pin").count(), 2);
   assert.equal(await page.locator(".place").count(), expected);
-  for (const year of [1800, 1900]) {
+  const layers = page.getByLabel("Исторические границы");
+  const years = await layers
+    .locator("option:enabled")
+    .evaluateAll((options) => options.map((o) => Number(o.value)));
+  assert.deepEqual(
+    years,
+    [
+      1650, 1700, 1715, 1783, 1800, 1815, 1871, 1872, 1873, 1878, 1879, 1880,
+      1900, 1914, 1920, 1930, 1938, 1945, 1960, 1994, 2000, 2010, 2012,
+    ],
+  );
+  for (const year of years) {
     const response = page.waitForResponse((r) =>
       r.url().endsWith(year + ".geojson"),
     );
-    await click(String(year));
-    assert.ok((await response).ok());
+    await layers.selectOption(String(year));
+    assert.equal((await (await response).json()).type, "FeatureCollection");
     await page.locator(".leaflet-overlay-pane canvas").waitFor();
+  }
+  if (!file) {
+    const period = page.getByLabel("Период событий");
+    await period.selectOption({ label: "Только события этой эпохи" });
+    assert.equal(await page.locator(".place").count(), 0);
+    await click("Современная карта · " + new Date().getFullYear());
+    await page.locator(".family-pin").first().waitFor();
+    assert.equal(await page.locator(".family-pin").count(), 1);
+    assert.match(await page.locator(".place").innerText(), /Омск/);
+    await period.selectOption({ label: "Все события" });
+    assert.equal(await page.locator(".place").count(), expected);
+    await period.selectOption({ label: "Только события этой эпохи" });
+    await layers.selectOption("1800");
+    assert.equal(await page.locator(".place").count(), 0);
+    await layers.selectOption("1815");
+    await page.locator(".family-pin").first().waitFor();
+    assert.equal(await page.locator(".place").count(), 1);
+    await period.selectOption({ label: "Все события" });
+    assert.equal(await page.locator(".place").count(), expected);
   }
   await page.locator(".leaflet-control-zoom-in").click();
   await page.getByLabel("Тип события").selectOption("BURI");

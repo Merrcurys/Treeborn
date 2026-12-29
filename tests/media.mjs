@@ -122,6 +122,12 @@ try {
   await button("Свойства").click();
   await dialog.getByLabel("Название файла").fill("Встреча");
   await dialog.getByLabel("Описание").fill("На даче");
+  await dialog.getByLabel("Дата создания").fill("1979");
+  await dialog.getByLabel("Место создания").fill("Дом");
+  await dialog.locator("summary").click();
+  await dialog.getByLabel("Кого отметить").selectOption({ index: 1 });
+  await dialog.getByLabel("Отметить лицо на фотографии").click();
+  await dialog.locator(".faces span").waitFor();
   await dialog.getByLabel("Документ").check();
   await button("Применить", dialog).click();
   assert.equal(await page.locator(".asset").count(), 0);
@@ -146,6 +152,9 @@ try {
   for (const person of tree.people.slice(0, 2)) {
     assert.equal(person.files[0].name, "Встреча.png");
     assert.equal(person.files[0].note, "На даче");
+    assert.equal(person.files[0].info.date, "1979");
+    assert.equal(person.files[0].info.place, "Дом");
+    assert.equal(person.files[0].info.faces.length, 1);
   }
   assert.equal(tree.people[0].files[0].id, tree.people[1].files[0].id);
   assert.ok(tree.people[0].portrait.x < 0.5 && tree.people[1].portrait.x > 0.5);

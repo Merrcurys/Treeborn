@@ -47,6 +47,15 @@ export function mediaIndex(tree: Tree) {
 // оригинал и кадры остальных участников остаются на месте.
 export function applyFile(tree: Tree, { item, ids }: FileEdit) {
   const selected = new Set(ids);
+  for (const record of tree.records ?? []) {
+    if (
+      record.tag === "OBJE" &&
+      record.children.some((n) => n.tag === "_FILEID" && n.value === item.id)
+    ) {
+      const path = record.children.find((n) => n.tag === "FILE");
+      if (path) path.value = item.file.name;
+    }
+  }
   for (const p of tree.people) {
     const index = p.files.findIndex((a) => a.id === item.id);
     if (selected.has(p.id)) {

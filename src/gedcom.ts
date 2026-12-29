@@ -39,7 +39,7 @@ export function patch(n: N, tag: string, value: string) {
   if (value) child.value = value;
   else n.children.splice(n.children.indexOf(child), 1);
 }
-function copy(n: N): N {
+export function copy(n: N): N {
   return { ...n, children: n.children.map(copy) };
 }
 function version(header?: N) {
@@ -72,6 +72,8 @@ const formats: Record<string, string> = {
   mp3: "audio/mpeg",
   mp4: "video/mp4",
 };
+export const languageCode = (lang: string) => legacy(languages, lang);
+export const fileFormat = (mime: string) => legacy(formats, mime);
 function legacy(table: Record<string, string>, value: string) {
   return Object.keys(table).find((k) => table[k] === value) ?? value;
 }
@@ -164,7 +166,8 @@ function nameOf(n: N) {
     maiden: val(name, "_MAIDEN") || (birth && birth !== last ? birth : ""),
   };
 }
-const directNote = (r: N) => all(r, "NOTE").find((c) => !pointer(c.value));
+const directNote = (r: N) =>
+  all(r, "NOTE").find((c) => !pointer(c.value) && !first(c, "_BIO"));
 export function fromRecords(roots: N[], title: string): Tree {
   const t: Tree = { people: [], families: [], title, records: [] };
   const ids = new Set<string>();

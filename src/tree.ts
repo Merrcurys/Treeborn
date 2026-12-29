@@ -31,7 +31,13 @@ export type RecordNode = {
   dateText?: string;
   id?: string;
 };
+export type MediaInfo = {
+  date: string;
+  place: string;
+  faces: { person: string; x: number; y: number }[];
+};
 export type Attachment = {
+  info?: MediaInfo;
   id: string;
   file: File;
   document: boolean;

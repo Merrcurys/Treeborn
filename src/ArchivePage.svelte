@@ -76,6 +76,7 @@
         return (
           normalize(item.file.name).includes(term) ||
           normalize(item.note || "").includes(term) ||
+          normalize([item.info?.date, item.info?.place].join(" ")).includes(term) ||
           people.some(
             (p) =>
               normalize(surname(p)).includes(term) ||
@@ -268,6 +269,9 @@
           <div class="row">
             <div class="info">
               <strong>{file.name}</strong>
+              {#if entry.item.info}<small>
+                  {[entry.item.info.date, entry.item.info.place].filter(Boolean).join(" · ")}
+                </small>{/if}
               {#if entry.item.note}<small
                   style="white-space: pre-wrap; overflow-wrap: anywhere"
                 >

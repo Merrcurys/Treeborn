@@ -1,6 +1,7 @@
 import { launchBrowser } from "./browser.mjs";
 import { preview } from "vite";
 import { readFile } from "node:fs/promises";
+import init from "sql.js/dist/sql-wasm-inline.js";
 import assert from "node:assert/strict";
 const server = await preview({
   preview: { host: "127.0.0.1", port: 4188, strictPort: true },
@@ -94,6 +95,49 @@ try {
   await wait(1);
   await page.reload();
   await wait(1);
+  const sample =
+    "0 HEAD\n0 @I1@ INDI\n1 NAME Лев /Тестов/\n1 BURI\n2 PLAC Тестовое место\n2 SOUR @S1@\n0 @S1@ SOUR\n1 TITL Архив\n0 TRLR";
+  await pick("sample.ged", Buffer.from(sample));
+  await click("Заменить дерево");
+  await page.getByText("Лев", { exact: false }).first().waitFor();
+  const fixture = new (await init()).Database(
+    await save("База SQLite с файлами"),
+  );
+  const person = JSON.parse(
+    fixture.exec("SELECT data FROM people")[0].values[0][0],
+  );
+  assert.equal(person.sites.length, 1);
+  person.sites = [];
+  fixture.run("UPDATE people SET data=?", [JSON.stringify(person)]);
+  const diagnose = async () => {
+    await page.locator("input[hidden]").setInputFiles({
+      name: "repair.sqlite",
+      buffer: Buffer.from(fixture.export()),
+      mimeType: "application/octet-stream",
+    });
+    await page.getByText("Проверка файла").waitFor();
+    await page.getByText(/Захоронения — в описи 1, найдено 0/).waitFor();
+    await page.getByText(/Лев.*Захоронение.*Тестовое место/).waitFor();
+  };
+  await diagnose();
+  await click("Отмена");
+  await wait(1);
+  await diagnose();
+  await click("Исправить и продолжить");
+  await click("Открыть как новое дерево");
+  await page.locator("article").waitFor({ state: "detached" });
+  const repaired = (await save("GEDCOM 7.0 без вложений")).toString();
+  assert.match(repaired, /1 BURI\r?\n2 PLAC Тестовое место/);
+  assert.match(repaired, /2 SOUR @S1@/);
+  const metadata = JSON.parse(
+    fixture.exec("SELECT metadata FROM treeborn")[0].values[0][0],
+  );
+  metadata.inventory.Люди++;
+  fixture.run("UPDATE treeborn SET metadata=?", [JSON.stringify(metadata)]);
+  await diagnose();
+  assert.equal(await page.getByText("Исправить и продолжить").count(), 0);
+  await click("Отмена");
+  fixture.close();
   assert.deepEqual(errors, []);
   console.log("SQLite, merge, GEDCOM 7 and backup UI OK");
 } finally {

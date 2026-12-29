@@ -1033,30 +1033,6 @@ section .canvas * {
 section .canvas {
   overscroll-behavior: contain;
 }
-.timeline {
-  border-left: 2px solid var(--stroke);
-  margin: 14px 0 22px 6px;
-  padding-left: 16px;
-  display: grid;
-  gap: 14px;
-}
-.timeline div {
-  position: relative;
-}
-.timeline div:before {
-  content: "";
-  position: absolute;
-  left: -22px;
-  top: 4px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.timeline small {
-  color: var(--accent);
-  margin-bottom: 3px;
-}
 article summary {
   font-weight: 700;
   cursor: pointer;

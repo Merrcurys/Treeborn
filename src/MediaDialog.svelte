@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { Check, FileText, Search, X } from "@lucide/svelte";
-  import { photo, type Person } from "./tree";
+  import { photo, type Person, type MediaInfo } from "./tree";
   import { life } from "./view";
   import type { FileEdit } from "./media";
 
@@ -27,6 +27,30 @@
     allowEmpty?: boolean;
   } = $props();
 
+  let info = $state<MediaInfo>({ date: "", place: "", faces: [] });
+  let chosen = $state("");
+  const names = $derived(
+    new Map(
+      [...people, ...(locked ? [locked] : [])].map((p) => [
+        p.id,
+        title(p) || "Без имени",
+      ]),
+    ),
+  );
+  function mark(e: MouseEvent) {
+    if (!chosen || !ids.includes(chosen)) return;
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = e.detail ? (e.clientX - rect.left) / rect.width : 0.5;
+    const y = e.detail ? (e.clientY - rect.top) / rect.height : 0.5;
+    info.faces = [
+      ...info.faces.filter((f) => f.person !== chosen),
+      {
+        person: chosen,
+        x: Math.min(1, Math.max(0, x)),
+        y: Math.min(1, Math.max(0, y)),
+      },
+    ];
+  }
   let dialog: HTMLDialogElement;
   let ids = $state<string[]>([]),
     isDocument = $state(false),
@@ -58,6 +82,8 @@
     people.filter((p) => ids.includes(p.id) && p.id !== locked?.id),
   );
   onMount(() => {
+    if (initial.item.info)
+      info = structuredClone($state.snapshot(initial.item.info));
     name = file.name.slice(0, file.name.length - extension.length);
     note = initial.item.note ?? "";
     ids = [...initial.ids];
@@ -79,6 +105,13 @@
         file: renamed,
         note: note.trim() || undefined,
         document: isDocument,
+        info:
+          info.date || info.place || info.faces.length
+            ? {
+                ...info,
+                faces: info.faces.filter((f) => ids.includes(f.person)),
+              }
+            : undefined,
       },
       ids: [...ids],
     });
@@ -128,6 +161,62 @@
       bind:value={note}
       placeholder="Примечание к файлу"></textarea>
   </label>
+  <div class="pair">
+    <label class="metadata">
+      Дата создания<input
+        placeholder="ДД.ММ.ГГГГ или год"
+        bind:value={info.date}
+      />
+    </label>
+    <label class="metadata">
+      Место создания<input bind:value={info.place} />
+    </label>
+  </div>
+  {#if photo(file)}
+    <details>
+      <summary>
+        Отметить лица · {info.faces.filter((f) => ids.includes(f.person))
+          .length}
+      </summary>
+      <label class="metadata">
+        Кого отметить<select bind:value={chosen}>
+          <option value="">Выберите человека</option>{#each ids as id}<option
+              value={id}
+            >
+              {names.get(id)}
+            </option>{/each}
+        </select>
+      </label>
+      <small>
+        Выберите связанного человека и нажмите на его лицо. Повторный щелчок
+        переместит отметку.
+      </small>
+      <button
+        class="faces"
+        type="button"
+        aria-label="Отметить лицо на фотографии"
+        onclick={mark}
+      >
+        <img src={url(file)} alt="" />
+        {#each info.faces.filter((f) => ids.includes(f.person)) as f}
+          <span
+            style:left={f.x * 100 + "%"}
+            style:top={f.y * 100 + "%"}
+            title={names.get(f.person)}
+          ></span>
+        {/each}
+      </button>
+      {#each info.faces.filter((f) => ids.includes(f.person)) as f}
+        <button
+          type="button"
+          onclick={() => (info.faces = info.faces.filter((v) => v !== f))}
+        >
+          {names.get(f.person)}
+          <X size={14} />
+        </button>
+      {/each}
+    </details>
+  {/if}
   <strong>Связанные люди · {ids.length}</strong>
   <div class="selected-people">
     {#if locked}<span>{title(locked) || "Текущая карточка"}</span>{/if}
@@ -182,6 +271,38 @@
 </dialog>
 
 <style>
+  details {
+    padding: 10px 0;
+    margin-bottom: 12px;
+    color: var(--accent);
+  }
+  summary {
+    cursor: pointer;
+    font-weight: 700;
+  }
+  .faces {
+    width: 100%;
+    display: block;
+    position: relative;
+    padding: 0;
+    cursor: crosshair;
+    overflow: hidden;
+  }
+  .faces img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .faces span {
+    position: absolute;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 2px solid white;
+    box-shadow: 0 0 0 2px var(--green);
+    transform: translate(-50%, -50%);
+  }
+
   dialog {
     width: min(490px, 94vw);
     max-height: 92dvh;
