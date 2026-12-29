@@ -48,7 +48,10 @@ try {
   await field("Причина").fill("Призыв");
   await field("Источник события").selectOption({ index: 1 });
   await button("Добавить ссылку");
-  await field("Файл карточки").selectOption({ index: 1 });
+  const file = field("Файл карточки");
+  await file.selectOption({ index: 1 });
+  const fileName = (await file.locator("option:checked").textContent()).trim();
+  assert.ok(fileName);
   await button("Привязать файл");
   await button("Хронология");
   assert.match(await sheet.innerText(), /Мобилизация/);
@@ -83,8 +86,13 @@ try {
     .locator("summary")
     .filter({ hasText: "Подробности события" })
     .click();
-  assert.match(await card.innerText(), /Призыв/);
-  assert.match(await card.innerText(), /Метрическая книга/);
+  // Svelte монтирует содержимое после события toggle, уже после клика.
+  const details = card.locator("details[open] > .stacked").first();
+  await details.waitFor({ state: "visible" });
+  const text = await details.innerText();
+  assert.match(text, /Призыв/);
+  assert.match(text, /Метрическая книга/);
+  assert.ok(text.includes(fileName));
   assert.deepEqual(errors, []);
   console.log(
     "Профиль, общие заметки, события, связи, источники и отмена проверены",
