@@ -49,7 +49,7 @@ type Ref = {
   note?: string;
   info?: Attachment["info"];
 };
-async function pack(t: Tree) {
+export async function pack(t: Tree) {
   const entries: Storage = {};
   const stored = new Map<string, Ref>();
   async function store(
@@ -182,7 +182,7 @@ function diagnose(t: Tree, saved: Record<string, unknown>, diff: string[]) {
   return new InventoryError(diff, events);
 }
 
-function unpack(entries: Storage): Tree {
+export function unpack(entries: Storage): Tree {
   if (!entries["tree.json"]) throw Error("Нет tree.json в архиве Treeborn");
   const raw = JSON.parse(strFromU8(entries["tree.json"]));
   const t = raw as Tree;

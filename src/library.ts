@@ -1,3 +1,4 @@
+import { hosted, remote } from "./server";
 import {
   createStore,
   promisifyRequest,
@@ -22,6 +23,7 @@ export function treeInfo(id: string, tree: Tree): TreeInfo {
 }
 
 export async function saveTree(id: string, tree: Tree, backup?: Tree) {
+  if (hosted) return remote.save(id, tree, !!backup);
   const entries: [string, unknown][] = [
     [id, tree],
     [infoPrefix + id, treeInfo(id, tree)],
@@ -33,6 +35,7 @@ export async function saveTree(id: string, tree: Tree, backup?: Tree) {
 }
 
 export async function createTree(tree: Tree): Promise<OpenTree> {
+  if (hosted) return remote.create(tree);
   const id = "treeborn:" + crypto.randomUUID();
   await setMany([
     [id, tree],
@@ -43,6 +46,7 @@ export async function createTree(tree: Tree): Promise<OpenTree> {
 }
 
 export async function readBackup(id: string) {
+  if (hosted) return (await remote.load(id,true)).tree;
   const backup = await get<Tree>(id + "-backup");
   if (!backup) throw Error("Нет резервной копии этого дерева");
   return upgradeFiles(backup);
@@ -61,6 +65,7 @@ async function readTree(id: string): Promise<OpenTree> {
 }
 
 export async function switchTree(id: string) {
+  if (hosted) return remote.load(id);
   const next = await readTree(id);
   await set(activeKey, id);
   return next;
@@ -72,6 +77,7 @@ export async function deleteTree(
   id: string,
   nextId?: string,
 ): Promise<OpenTree> {
+  if (hosted) return remote.remove(id);
   if (id === nextId || (id !== original && !id.startsWith("treeborn:")))
     throw Error("Неверное дерево для удаления");
   const next: OpenTree = nextId
@@ -100,6 +106,7 @@ export async function deleteTree(
 }
 
 export async function openLibrary() {
+  if (hosted) return remote.open();
   // Для меню нужны только названия и счётчики, без загрузки чужих вложений.
   const ids = await keys<string>();
   const active = (await get<string>(activeKey)) ?? original;

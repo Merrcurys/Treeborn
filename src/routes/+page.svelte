@@ -155,7 +155,14 @@
     hasBackup = $state(false);
   import "@fontsource-variable/manrope";
   import "@fontsource/lora/500.css";
-  import "../style.css";
+  import { hosted, account, admin, writable, manage, roles, logout } from "../server";
+  import { LogOut, ShieldCheck as AccountsIcon } from "@lucide/svelte";
+  import Accounts from "../Accounts.svelte";
+  let invitation = $state<Person>();
+  let accountsOpen = $state(false);
+  async function signOut() {
+    if (await saving || confirm("Правки не сохранены. Всё равно выйти?")) await logout().catch(fail);
+  }
   let tree: Tree = $state({ people: [], families: [], title: "" }),
     pending: Tree = $state({ people: [], families: [], title: "" });
   let panel = $state(""),
@@ -216,8 +223,9 @@
     urls.clear();
   }
   let hover = $state("");
+  let personalRoot = $state<string>();
   let root = $derived(
-    tree.people.find((p) => p.id === tree.root) ?? tree.people[0],
+    tree.people.find((p) => p.id === (personalRoot ?? tree.root)) ?? tree.people[0],
   );
   let placeholders = $derived(anonymousNames(tree));
   const personTitle = (p: Person) =>
@@ -225,11 +233,12 @@
   let labels = $derived(kinship(tree, root?.id || ""));
   function anchor(id: string) {
     expanded = [];
-    tree.root = id;
+    if (hosted) personalRoot = id;
+    else tree.root = id;
     selected = id;
     center();
     close();
-    persist();
+    if (!hosted) persist();
   }
   function roleFor(p: Person) {
     const role = labels.get(p.id);
@@ -340,6 +349,7 @@
     tree = next.tree;
     hasBackup = next.hasBackup;
     remember(treeInfo(activeId, tree));
+    personalRoot = account?.person ?? undefined;
     selected = root?.id || "";
     hover = "";
     expanded = [];
@@ -349,7 +359,7 @@
     pending = { title: "", people: [], families: [] };
     page = "Дерево";
     center();
-    status = "Сохранено локально";
+    status = hosted ? "Сохранено на сервере" : "Сохранено локально";
   }
   onMount(() => {
     async function load() {
@@ -358,7 +368,7 @@
         catalog = library.catalog;
         activate(library.current);
         ready = true;
-        status = "Локальное хранение";
+        status = account ? account.login + " · " + roles[account.role] : "Локальное хранение";
       } catch (e) {
         fail(e);
       }
@@ -374,7 +384,8 @@
     };
   });
   function persist() {
-    saving = saveCurrent();
+    if (!writable()) return Promise.resolve(false);
+    saving = hosted ? saving.then(saveCurrent) : saveCurrent();
     return saving;
   }
   async function saveCurrent() {
@@ -383,7 +394,7 @@
       const snapshot = $state.snapshot(tree);
       await saveTree(activeId, snapshot);
       remember(treeInfo(activeId, snapshot));
-      status = "Сохранено локально";
+      status = hosted ? "Сохранено на сервере" : "Сохранено локально";
       return true;
     } catch (e) {
       status = "Не сохранено";
@@ -549,6 +560,7 @@
         (f) => f.parents.length + f.children.length > 1,
       );
     expanded = expanded.filter((id) => id !== selected);
+    if (personalRoot === selected) personalRoot = undefined;
     if (tree.root === selected) {
       expanded = [];
       tree.root = tree.people[0]?.id;
@@ -678,9 +690,13 @@
       >
         <Icon /><span>{label}</span>
       </button>{/each}
+    {#if admin()}
+      <button title="Пользователи" onclick={() => {close();accountsOpen=true}}><AccountsIcon/><span>Пользователи</span></button>
+    {/if}
   </nav>
   <div class="dragspace" data-tauri-drag-region></div>
   <div class="tools" inert={busy || !ready}>
+    {#if account}<button title={"Выйти · "+account.login+" · "+roles[account.role]} aria-label="Выйти" disabled={busy} onclick={signOut}><LogOut/></button>{/if}
     {#if appWindow}<UpdateButton save={async () => {
       await saving;
       return persist();
@@ -695,12 +711,12 @@
     <button
       class="border"
       disabled={busy || !ready}
-      title="Импорт и экспорт"
-      aria-label="Импорт и экспорт"
+      title={manage() ? "Импорт и экспорт" : "Экспорт"}
+      aria-label={manage() ? "Импорт и экспорт" : "Экспорт"}
       aria-expanded={menu === "file"}
       onclick={() => (menu = menu === "file" ? "" : "file")}
     >
-      <ArrowDownToLine /><span>Импорт и экспорт</span><ChevronDown size={15} />
+      <ArrowDownToLine /><span>{manage() ? "Импорт и экспорт" : "Экспорт"}</span><ChevronDown size={15} />
     </button>
   </div>
   {#if custom && appWindow}
@@ -791,9 +807,9 @@
         >
           <SlidersHorizontal /><span>Вид дерева</span><ChevronDown size={15} />
         </button>
-        <button class="primary" disabled={!ready} onclick={() => edit()}>
+        {#if writable()}<button class="primary" disabled={!ready} onclick={() => edit()}>
           <Plus />Добавить
-        </button>
+        </button>{/if}
       </div>
     </div>
     <div
@@ -916,7 +932,7 @@
                   {#if unfolded}<Minus />{:else}<GitFork />{/if}
                 </button>
               {/if}
-              <button
+              {#if writable()}<button
                 class="add"
                 title="Добавить родственника"
                 onclick={() => {
@@ -925,12 +941,13 @@
                 }}
               >
                 <Plus />
-              </button>
+              </button>{/if}
             </div>
           {/each}
         </div>
       </div>
-      {#if ready && !tree.people.length}<button
+      {#if ready && !tree.people.length && !writable()}<p>В этом дереве пока нет людей.</p>{/if}
+      {#if ready && !tree.people.length && writable()}<button
           class="primary empty"
           onclick={() => edit()}
         >
@@ -1059,7 +1076,7 @@
           </button>
         {/each}
       </div>
-      <button onclick={() => {
+      {#if manage()}<button onclick={() => {
         title = "";
         show("Новое дерево");
       }}>
@@ -1069,9 +1086,9 @@
       <button class="danger" onclick={() => {
         confirmation = "";
         show("Удалить дерево?");
-      }}><Trash2 />Удалить дерево</button>
+      }}><Trash2 />Удалить дерево</button>{/if}
     {:else}
-      <div role="group" aria-labelledby="import-title">
+      {#if manage()}<div role="group" aria-labelledby="import-title">
         <h3 id="import-title"><FileInput />Импорт</h3>
         <button
           onclick={() => {
@@ -1086,7 +1103,7 @@
             <History />Восстановить резервную копию
           </button>
         {/if}
-      </div>
+      </div>{/if}
       <div role="group" aria-labelledby="export-title">
         <h3 id="export-title"><FileOutput />Экспорт</h3>
         <button onclick={() => output("5.5.1")}>
@@ -1117,6 +1134,7 @@
     {#if form && ["Карточка", "Редактировать", "Добавить человека"].includes(panel)}
       {#key draft.id}
         <PersonSheet
+          invite={async () => {const person=current; if(await saving && current===person){invitation=person;close();accountsOpen=true}}}
           {personTitle}
           {tree}
           {current}
@@ -1170,7 +1188,7 @@
             </div>{:else}<p>Никого не найдено</p>{/each}
         {:else if panel === "Удалить дерево?"}
           <form onsubmit={preventDefault(removeTree)}>
-            <p>Дерево <strong>«{tree.title || "Моё дерево"}»</strong>, все его карточки, вложения и локальная резервная копия будут удалены без возможности восстановления.</p>
+            <p>Дерево <strong>«{tree.title || "Моё дерево"}»</strong>, все его карточки, вложения {hosted ? "и аккаунты этого дерева, а также резервная копия" : "и локальная резервная копия"} будут удалены без возможности восстановления.</p>
             {#if catalog.length === 1}<small>Вместо последнего дерева откроется новое пустое дерево.</small>{/if}
             <label>Введите слово «Удалить»
               <input autocomplete="off" bind:value={confirmation} />
@@ -1211,6 +1229,7 @@
             {/if}
           </div>
         {:else if panel === "Импорт дерева" || panel === "Резервная копия"}
+          {#if hosted}<p>При замене, восстановлении или объединении дерева доступ его пользователей будет отключён. Проверьте данные и включите аккаунты заново в разделе «Пользователи».</p>{/if}
           <ImportReport
             {tree}
             incoming={pending}
@@ -1274,3 +1293,8 @@
 {#if problem}<button class="error" onclick={() => (problem = "")}>
     {problem}<X />
   </button>{/if}
+
+{#if accountsOpen && admin()}
+  <Accounts {tree} {personTitle} treeId={activeId} person={invitation}
+    close={() => {accountsOpen=false;invitation=undefined}}/>
+{/if}

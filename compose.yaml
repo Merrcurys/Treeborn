@@ -4,6 +4,10 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     restart: unless-stopped
+    environment:
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+    volumes:
+      - treeborn-data:/data
     read_only: true
     tmpfs:
       - /tmp
@@ -15,3 +19,5 @@ services:
       interval: 30s
       timeout: 5s
       start_period: 5s
+volumes:
+  treeborn-data:

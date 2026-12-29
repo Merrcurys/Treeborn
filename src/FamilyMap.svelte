@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { writable } from "./server";
   import { localDate, dateInput } from "./dates";
   import { onMount, untrack } from "svelte";
   import L from "leaflet";
@@ -370,13 +371,13 @@
       <option value={true}>Только события этой эпохи</option>
     </select>
   </div>
-  <button
+  {#if writable()}<button
     class="primary"
     disabled={!people.length || !!draft}
     onclick={() => begin()}
   >
     <Plus /> Добавить место
-  </button>
+  </button>{/if}
 </div>
 <div class="mapgrid">
   <div class="atlas">
@@ -489,7 +490,7 @@
                 onclick={() => {
                   active = r;
                   if (r.point) focus(r.point);
-                  else begin(r);
+                  else if (writable()) begin(r);
                 }}
               >
                 <small>
@@ -503,11 +504,11 @@
                 <strong>{r.site.place}</strong><span>{r.name}</span>
               </button>
               <div class="row">
-                <button onclick={() => open(r.person)}>Карточка</button><button
+                <button onclick={() => open(r.person)}>Карточка</button>{#if writable()}<button
                   onclick={() => begin(r)}
                 >
                   {r.site.point ? "Изменить" : "Уточнить место"}
-                </button>
+                </button>{/if}
               </div>
             </div>
           {:else}<p>Мест не найдено</p>{/each}

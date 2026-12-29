@@ -19,4 +19,4 @@
 !static/maps/*.geojson
 !static/maps/*.txt
 !docker/
-!docker/nginx.conf
+!docker/server.mjs

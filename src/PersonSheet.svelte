@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { admin, writable } from "./server";
   import { type Snippet, tick, onMount } from "svelte";
   import {
     UserRound,
@@ -77,6 +78,7 @@
     isRoot,
     open,
     edit,
+    invite,
     addRelative,
     close,
     media,
@@ -101,6 +103,7 @@
     isRoot: boolean;
     open: (p: Person) => void;
     edit: (p?: Person) => void;
+    invite: () => void;
     addRelative: (group?: string) => void;
     close: () => void;
     media: Map<string, MediaEntry>;
@@ -474,7 +477,7 @@
             </small>{/if}
         </div>
       </div>
-      {#if !editing}
+      {#if !editing && writable()}
         <button
           type="button"
           class="primary modify"
@@ -538,20 +541,21 @@
             <button class="border" type="button" onclick={focus}>
               <Focus />На дереве
             </button>
-            <button class="border" type="button" onclick={() => addRelative()}>
+            {#if writable()}<button class="border" type="button" onclick={() => addRelative()}>
               <Plus />Родственник
-            </button>
+            </button>{/if}
+            {#if admin()}<button class="border" type="button" onclick={invite}><Plus />Создать аккаунт</button>{/if}
             {#if !isRoot}<button type="button" onclick={anchor}>
                 <Network />Считать родство от этого человека
               </button>{/if}
-            <button
+            {#if writable()}<button
               type="button"
               class="danger"
               title="Удалить"
               onclick={remove}
             >
               <Trash2 />
-            </button>
+            </button>{/if}
           </div>
           {#if facts.length || form.private || form.outside || draft.note || draft.died === "Y"}
             <div class="block">
@@ -626,7 +630,7 @@
               <div class="block">
                 <div class="row">
                   <h3><UsersRound />{group.title}</h3>
-                  {#if !editing && group.add}<button
+                  {#if !editing && writable() && group.add}<button
                       type="button"
                       class="more"
                       onclick={() => addRelative(group.add)}
@@ -688,7 +692,7 @@
                 }}
               />
             </label>
-          {:else}<button type="button" class="border" onclick={changeMode}>
+          {:else if writable()}<button type="button" class="border" onclick={changeMode}>
               <Plus />Добавить файлы
             </button>{/if}
           {#each draft.files as item (item.id)}

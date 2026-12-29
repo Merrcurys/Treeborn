@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { writable } from "./server";
   import {
     Images,
     Files,
@@ -155,13 +156,13 @@
     <h2>
       {#if pictures}<Images />{:else}<Files />{/if}{mode} · {all.length}
     </h2>
-    <button
+    {#if writable()}<button
       class="primary"
       onclick={() => picker.click()}
       disabled={!tree.people.length}
     >
       <Plus />{pictures ? "Добавить фото" : "Добавить документ"}
-    </button>
+    </button>{/if}
     <input
       class="picker"
       bind:this={picker}
@@ -292,9 +293,9 @@
               <button onclick={() => open(p)}>{personTitle(p)}</button>
             {:else}<small>Вложение GEDCOM</small>{/each}
           </div>
-          <button class="settings" onclick={() => properties(entry)}>
+          {#if writable()}<button class="settings" onclick={() => properties(entry)}>
             <Settings2 />Свойства
-          </button>
+          </button>{/if}
         </div>
       {/each}
     </div>

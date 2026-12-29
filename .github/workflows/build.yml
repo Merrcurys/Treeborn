@@ -123,5 +123,13 @@ jobs:
           curl -fsS http://127.0.0.1:8080/ | grep -q '_app/'
           curl -fsS http://127.0.0.1:8080/maps/1900.geojson -o /dev/null
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/.git/config)" = 404
+      - name: Проверить аккаунты и права доступа на чистой базе
+        env:
+          TREEBORN_CHROMIUM: '1'
+        run: |
+          npm ci
+          npx --no-install playwright-core install chromium --only-shell
+          credentials=$(docker compose exec -T treeborn node server.mjs reset-admin)
+          TEST_ADMIN_PASSWORD="${credentials##* / }" node tests/docker.mjs
       - if: always()
         run: docker compose down
