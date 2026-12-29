@@ -21,19 +21,49 @@ function Test-TreebornWindow([string]$Path) {
                 $app.WaitForExit()
             }
         }
+        $app.Dispose()
     }
 }
 function Invoke-TreebornSetup([string]$Path, [string]$Arguments) {
     $process = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru -WindowStyle Hidden -Wait
-    if ($process.ExitCode -ne 0) { throw "Ошибка NSIS $($process.ExitCode)" }
+    try {
+        if ($process.ExitCode -ne 0) { throw "Ошибка NSIS $($process.ExitCode) при запуске $Path" }
+    } finally {
+        $process.Dispose()
+    }
+}
+
+function Wait-TreebornFile([string]$Path, [switch]$Removed) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($Removed) {
+            if (!(Test-Path -LiteralPath $Path -ErrorAction Stop)) { return }
+        } else {
+            # После выхода процесса Windows ещё может удерживать образ EXE.
+            # Проверяем доступ без изменения содержимого и закрываем дескриптор до NSIS.
+            try {
+                [IO.File]::Open($Path, 'Open', 'ReadWrite', 'None').Dispose()
+                return
+            } catch [IO.IOException], [UnauthorizedAccessException] {
+                $reason = $_.Exception.Message
+            }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ($timer.Elapsed.TotalSeconds -lt 30)
+
+    Get-Process -Name treeborn,uninstall -ErrorAction SilentlyContinue |
+        Format-Table Id,ProcessName,Path | Out-Host
+    if ($Removed) { throw "NSIS завершился успешно, но через 30 секунд остался файл $Path" }
+    throw "Не удалось получить исключительный доступ к $Path за 30 секунд. $reason"
 }
 
 Test-TreebornWindow "$root/treeborn.exe"
 $destination = Join-Path $env:RUNNER_TEMP 'TreebornInstall'
 Invoke-TreebornSetup $installer[0].FullName "/S /D=$destination"
 Test-TreebornWindow "$destination/treeborn.exe"
+Wait-TreebornFile "$destination/treeborn.exe"
 Invoke-TreebornSetup "$destination/uninstall.exe" "/S _?=$destination"
-if (Test-Path "$destination/treeborn.exe") { throw "Приложение не удалено" }
+Wait-TreebornFile "$destination/treeborn.exe" -Removed
 
 New-Item -ItemType Directory -Path packages,portable | Out-Null
 Copy-Item $installer[0].FullName "packages/Treeborn-$env:PLATFORM-setup.exe"
